@@ -36,7 +36,10 @@ public interface IClassMicroClusterer
     List<MicroGroupResult> Partition(
         List<StudentSkillProfileItem> students,
         Dictionary<Guid, string>? skillNameMap = null,
-        int preferredGroupSize = 4);
+        int preferredGroupSize = 4,
+        string? targetDomainCode = null,
+        Guid? focusSkillId = null,
+        string? focusSkillName = null);
 }
 
 public class ClassMicroClusterer : IClassMicroClusterer
@@ -44,22 +47,31 @@ public class ClassMicroClusterer : IClassMicroClusterer
     public List<MicroGroupResult> Partition(
         List<StudentSkillProfileItem> students,
         Dictionary<Guid, string>? skillNameMap = null,
-        int preferredGroupSize = 4)
+        int preferredGroupSize = 4,
+        string? targetDomainCode = null,
+        Guid? focusSkillId = null,
+        string? focusSkillName = null)
     {
-        if (students == null || students.Count < 3)
+        bool hasExplicitFocus = (focusSkillId.HasValue && focusSkillId.Value != Guid.Empty)
+            || !string.IsNullOrWhiteSpace(focusSkillName);
+
+        if (students == null || students.Count == 0 || (!hasExplicitFocus && students.Count < 3))
         {
             throw new InvalidOperationException("Lớp học cần tối thiểu 3 học sinh để có thể chia nhóm học tập vi mô (3 - 5 bạn/nhóm).");
         }
 
         int n = students.Count;
 
-        // 1. Nếu số lượng học sinh từ 3 đến 5: Tạo chính xác 1 nhóm
+        // 1. Nếu số lượng học sinh từ 1 đến 5 (có chuyên đề mục tiêu hoặc <= 5 em): Tạo chính xác 1 nhóm
         if (n <= 5)
         {
             var singleGroup = CreateGroupResult(
                 groupIndex: 1,
                 memberStudents: students,
-                skillNameMap: skillNameMap
+                skillNameMap: skillNameMap,
+                targetDomainCode: targetDomainCode,
+                focusSkillId: focusSkillId,
+                focusSkillName: focusSkillName
             );
             return new List<MicroGroupResult> { singleGroup };
         }
@@ -209,7 +221,10 @@ public class ClassMicroClusterer : IClassMicroClusterer
             var groupRes = CreateGroupResult(
                 groupIndex: i + 1,
                 memberStudents: memberStudents,
-                skillNameMap: skillNameMap
+                skillNameMap: skillNameMap,
+                targetDomainCode: targetDomainCode,
+                focusSkillId: focusSkillId,
+                focusSkillName: focusSkillName
             );
             results.Add(groupRes);
         }
@@ -220,9 +235,38 @@ public class ClassMicroClusterer : IClassMicroClusterer
     private MicroGroupResult CreateGroupResult(
         int groupIndex,
         List<StudentSkillProfileItem> memberStudents,
-        Dictionary<Guid, string>? skillNameMap)
+        Dictionary<Guid, string>? skillNameMap,
+        string? targetDomainCode = null,
+        Guid? focusSkillId = null,
+        string? focusSkillName = null)
     {
-        // 1. Tính điểm trung bình 4 miền
+        bool hasExplicitFocus = (focusSkillId.HasValue && focusSkillId.Value != Guid.Empty)
+            || !string.IsNullOrWhiteSpace(focusSkillName);
+
+        if (hasExplicitFocus)
+        {
+            string resolvedFocus = !string.IsNullOrWhiteSpace(focusSkillName)
+                ? focusSkillName.Trim()
+                : (focusSkillId.HasValue && skillNameMap != null && skillNameMap.TryGetValue(focusSkillId.Value, out var fName)
+                    ? fName
+                    : MicroGroupDomainHelper.GetDomainLabel(targetDomainCode));
+
+            var explicitWeakIds = focusSkillId.HasValue && focusSkillId.Value != Guid.Empty
+                ? new List<Guid> { focusSkillId.Value }
+                : new List<Guid>();
+
+            return new MicroGroupResult
+            {
+                GroupIndex = groupIndex,
+                GroupName = $"Nhóm {groupIndex:D2} - Bàn trọng tâm: {resolvedFocus}",
+                FocusArea = resolvedFocus,
+                WeakSkillIds = explicitWeakIds,
+                RecommendedWorksheetTitle = $"Phiếu bài tập vi mô: Củng cố {resolvedFocus}",
+                StudentIds = memberStudents.Select(s => s.StudentId).ToList()
+            };
+        }
+
+        // 1. Tính điểm trung bình 4 miền (ưu tiên đúng miền của lớp nếu có)
         double avgLang = memberStudents.Average(s => s.DomainFeatures[0]);
         double avgMath = memberStudents.Average(s => s.DomainFeatures[1]);
         double avgNat = memberStudents.Average(s => s.DomainFeatures[2]);
@@ -236,7 +280,13 @@ public class ClassMicroClusterer : IClassMicroClusterer
             ("DOM_SOC_SCI", "Khoa học Xã hội", avgSoc)
         };
 
-        var lowestDomain = domainAverages.OrderBy(d => d.Score).First();
+        var lowestDomain = !string.IsNullOrEmpty(targetDomainCode)
+            ? domainAverages.FirstOrDefault(d => string.Equals(d.Code, targetDomainCode, StringComparison.OrdinalIgnoreCase))
+            : domainAverages.OrderBy(d => d.Score).First();
+        if (string.IsNullOrEmpty(lowestDomain.Code))
+        {
+            lowestDomain = domainAverages.OrderBy(d => d.Score).First();
+        }
 
         // 2. Phân tích các kỹ năng cụ thể bị yếu (MasteryScore < 0.60)
         var allSkillsInGroup = memberStudents
@@ -257,6 +307,12 @@ public class ClassMicroClusterer : IClassMicroClusterer
                 .Select(ws => skillNameMap.TryGetValue(ws.SkillId, out var name) ? name : "Kỹ năng chuyên đề")
                 .ToList();
             focusArea = string.Join(" & ", topWeakNames);
+        }
+        else if (!string.IsNullOrEmpty(targetDomainCode))
+        {
+            focusArea = lowestDomain.Score < 0.70
+                ? MicroGroupDomainHelper.GetDomainLabel(targetDomainCode)
+                : $"Nâng cao chuyên đề {MicroGroupDomainHelper.GetDomainLabel(targetDomainCode)}";
         }
         else if (lowestDomain.Score < 0.70)
         {

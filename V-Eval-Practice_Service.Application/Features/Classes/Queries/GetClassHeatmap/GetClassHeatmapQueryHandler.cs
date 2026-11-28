@@ -40,7 +40,21 @@ public class GetClassHeatmapQueryHandler : IRequestHandler<GetClassHeatmapQuery,
 
     public async Task<Result<ClassHeatmapResponseDto>> Handle(GetClassHeatmapQuery request, CancellationToken ct)
     {
-        string cacheKey = $"heatmap:{request.ClassId}:{request.DomainCode ?? "all"}";
+        // 2. Kiểm tra lớp học tồn tại trước để xác định đúng DomainCode của lớp chuyên đề
+        var classEntity = await _heatmapRepo.GetClassByIdAsync(request.ClassId, ct);
+        if (classEntity == null)
+        {
+            return Result<ClassHeatmapResponseDto>.Failure(
+                Error.NotFound("Class.NotFound", $"Không tìm thấy lớp học với ID {request.ClassId}."));
+        }
+
+        string? effectiveDomainCode = !string.IsNullOrWhiteSpace(request.DomainCode)
+            ? request.DomainCode
+            : (classEntity.ClassType == 1 && !string.IsNullOrWhiteSpace(classEntity.DomainCode)
+                ? classEntity.DomainCode
+                : null);
+
+        string cacheKey = $"heatmap:{request.ClassId}:{effectiveDomainCode ?? "all"}";
 
         // 1. Kiểm tra bộ đệm Cache (< 300ms) khi không có bộ lọc động minMastery
         if (!request.MinMastery.HasValue)
@@ -58,14 +72,6 @@ public class GetClassHeatmapQueryHandler : IRequestHandler<GetClassHeatmapQuery,
             }
         }
 
-        // 2. Kiểm tra lớp học tồn tại
-        var classEntity = await _heatmapRepo.GetClassByIdAsync(request.ClassId, ct);
-        if (classEntity == null)
-        {
-            return Result<ClassHeatmapResponseDto>.Failure(
-                Error.NotFound("Class.NotFound", $"Không tìm thấy lớp học với ID {request.ClassId}."));
-        }
-
         // 3. Lấy dữ liệu tổng hợp cột (ClassHeatmapSummary)
         var summaries = await _heatmapRepo.GetSummariesByClassIdAsync(request.ClassId, ct);
         if (!summaries.Any())
@@ -75,9 +81,9 @@ public class GetClassHeatmapQueryHandler : IRequestHandler<GetClassHeatmapQuery,
             summaries = await _heatmapRepo.GetSummariesByClassIdAsync(request.ClassId, ct);
         }
 
-        if (!string.IsNullOrWhiteSpace(request.DomainCode))
+        if (!string.IsNullOrWhiteSpace(effectiveDomainCode))
         {
-            summaries = summaries.Where(s => s.DomainCode == request.DomainCode).ToList();
+            summaries = summaries.Where(s => s.DomainCode == effectiveDomainCode).ToList();
         }
 
         // 4. Xây dựng danh sách cảnh báo sư phạm (Pedagogical Alerts)
@@ -110,7 +116,7 @@ public class GetClassHeatmapQueryHandler : IRequestHandler<GetClassHeatmapQuery,
 
         // 6. Lấy danh sách học sinh ghi danh và các ô ma trận nhiệt
         var enrollments = await _heatmapRepo.GetClassEnrollmentsAsync(request.ClassId, ct);
-        var cells = await _heatmapRepo.GetHeatmapsByClassIdAsync(request.ClassId, request.DomainCode, ct);
+        var cells = await _heatmapRepo.GetHeatmapsByClassIdAsync(request.ClassId, effectiveDomainCode, ct);
         var cellsByStudent = cells.GroupBy(c => c.StudentId).ToDictionary(g => g.Key, g => g.ToList());
 
         var studentIds = enrollments.Select(e => e.StudentId).Distinct().ToList();

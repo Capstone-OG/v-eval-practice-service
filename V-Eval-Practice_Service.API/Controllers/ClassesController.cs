@@ -215,9 +215,34 @@ public class ClassesController : ApiControllerBase
         Guid classId,
         [FromBody] AutoPartitionMicroGroupsRequestDto? request)
     {
+        Guid? currentUserId = null;
+        var userIdRaw = User?.FindFirst(ClaimTypes.NameIdentifier)?.Value
+            ?? User?.FindFirst("sub")?.Value
+            ?? User?.FindFirst("userId")?.Value;
+        if (Guid.TryParse(userIdRaw, out var parsedUid))
+        {
+            currentUserId = parsedUid;
+        }
+
+        var roleClaims = User?.FindAll(ClaimTypes.Role)
+            .Concat(User?.FindAll("role") ?? Array.Empty<Claim>())
+            .Select(c => c.Value)
+            .ToList() ?? new List<string>();
+        bool hasTeacherRole = roleClaims.Exists(r => r.Equals("TEACHER", StringComparison.OrdinalIgnoreCase));
+        bool hasElevatedRole = roleClaims.Exists(r =>
+            r.Equals("ADMINISTRATOR", StringComparison.OrdinalIgnoreCase) ||
+            r.Equals("ACADEMIC_DIRECTOR", StringComparison.OrdinalIgnoreCase) ||
+            r.Equals("ACADEMIC_MANAGER", StringComparison.OrdinalIgnoreCase));
+
         var command = new AutoPartitionMicroGroupsCommand(
             ClassId: classId,
-            PreferredGroupSize: request?.PreferredGroupSize ?? 4
+            PreferredGroupSize: request?.PreferredGroupSize ?? 4,
+            RequestingTeacherId: currentUserId,
+            IsTeacherOnly: hasTeacherRole && !hasElevatedRole,
+            DomainCode: request?.DomainCode,
+            FocusSkillId: request?.FocusSkillId,
+            FocusSkillName: request?.FocusSkillName,
+            TargetStudentIds: request?.TargetStudentIds
         );
 
         var result = await Mediator.Send(command);

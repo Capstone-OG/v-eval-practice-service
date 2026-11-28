@@ -1,5 +1,16 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - PRACTICE SERVICE
 
+## [28/11/2026] - Lọc Nhóm Học Tập Vi Mô & Ma Trận Nhiệt Đúng Môn/Miền Phụ Trách Của Giáo Viên (`AutoPartitionMicroGroups`, `GetClassMicroGroups`, `GetClassHeatmap`)
+
+- **Chuẩn Hóa & Tách Miền Chuyên Môn (`MicroGroupDomainHelper.cs`, `ClassMicroClusterer.cs`)**:
+  - Tạo [MicroGroupDomainHelper.cs](../V-Eval-Practice_Service.Application/Common/Graph/MicroGroupDomainHelper.cs) chuẩn hóa 4 mã miền (`DOM_LANG`, `DOM_MATH`, `DOM_NAT_SCI`, `DOM_SOC_SCI`), tự động xác định miền hiệu dụng theo thứ tự: tham số `DomainCode` -> miền của `FocusSkillId` -> `Class.DomainCode` -> chuyên môn `Specialty` của giảng viên (qua Identity gRPC) -> tên lớp.
+  - Cập nhật [ClassMicroClusterer.cs](../V-Eval-Practice_Service.Application/Common/Graph/ClassMicroClusterer.cs) nhận `targetDomainCode`, `focusSkillId`, `focusSkillName` để không gợi ý chéo môn (ví dụ lớp Sử dụng Ngôn ngữ sẽ không bị gom nhầm chuyên đề Toán/Lý/Sử) và hỗ trợ nhóm bồi dưỡng mục tiêu quy mô nhỏ (1–5 em).
+- **Lọc Hồ Sơ Kỹ Năng, Kiểm Tra Quyền Teacher & Tham Số Focus (`ClassesController.cs`, `AutoPartitionMicroGroupsCommandHandler.cs`, `GetClassMicroGroupsQueryHandler.cs`, `GetClassHeatmapQueryHandler.cs`)**:
+  - Mở rộng `AutoPartitionMicroGroupsRequestDto` và `AutoPartitionMicroGroupsCommand` tiếp nhận `DomainCode`, `FocusSkillId`, `FocusSkillName`, `TargetStudentIds` và thông tin `RequestingTeacherId` từ JWT claims.
+  - Kiểm tra quyền phụ trách `targetClass.TeacherId == RequestingTeacherId` đối với tài khoản chỉ có role `TEACHER`; lọc chặt `LearningProfiles`, vector đặc trưng K-Means, danh sách điểm yếu và `Mastery` trung bình theo đúng miền môn học của lớp/giáo viên.
+  - Tự động lọc `GetClassHeatmapQueryHandler` theo `DomainCode` cho các lớp chuyên đề (`ClassType == 1`) và tách khóa cache theo `effectiveDomainCode`.
+- **Kiểm Thử**: Thêm [MicroGroupDomainScopingTests.cs](../V-Eval-Practice_Service.Tests/Features/Classes/MicroGroupDomainScopingTests.cs); `dotnet test --no-restore` đạt **31/31 Passed**; build `V-Eval-Practice_Service.API` đạt **0 lỗi, 0 cảnh báo**.
+
 ## [26/11/2026] - Phân Giải Họ Tên Thí Sinh & Thời Gian Nộp Cho Danh Sách Kiểm Tra Bài Thi Bất Thường (`GetFlaggedSubmissions`, `GetMockExamDetail`)
 
 - **Tra Cứu Họ Tên Thí Sinh Qua Identity gRPC ([`FlaggedMockExamDto.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/DTOs/FlaggedMockExamDto.cs), [`GetFlaggedSubmissionsQuery.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/Queries/GetFlaggedSubmissions/GetFlaggedSubmissionsQuery.cs))**:

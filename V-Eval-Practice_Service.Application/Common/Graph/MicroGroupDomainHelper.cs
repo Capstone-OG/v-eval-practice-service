@@ -1,0 +1,242 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using V_Eval_Practice_Service.Application.Common.Interfaces;
+using V_Eval_Practice_Service.Application.Features.Classes.DTOs;
+using V_Eval_Practice_Service.Domain.Entities;
+
+namespace V_Eval_Practice_Service.Application.Common.Graph;
+
+/// <summary>
+/// Chuẩn hóa và lọc miền năng lực / môn học cho phân hệ chia nhóm học tập vi mô.
+/// </summary>
+public static class MicroGroupDomainHelper
+{
+    public static string? NormalizeDomainCode(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        string text = raw.Trim().ToLowerInvariant();
+
+        if (text.Contains("dom_lang") || text.Contains("language") || text.Contains("ngôn ngữ")
+            || text.Contains("ngữ văn") || text.Contains("tiếng việt") || text.Contains("tiếng anh")
+            || text.Contains("english") || text.Contains("văn học") || text == "lang")
+        {
+            return StudentKMeansClusterer.CodeLang;
+        }
+
+        if (text.Contains("dom_math") || text.Contains("math") || text.Contains("toán")
+            || text.Contains("logic") || text.Contains("tư duy định lượng"))
+        {
+            return StudentKMeansClusterer.CodeMath;
+        }
+
+        if (text.Contains("dom_nat_sci") || text.Contains("nat_sci") || text.Contains("natural")
+            || text.Contains("khtn") || text.Contains("tự nhiên") || text.Contains("vật lý")
+            || text.Contains("vật lí") || text.Contains("hóa học") || text.Contains("hóa")
+            || text.Contains("sinh học") || text.Contains("physics") || text.Contains("chemistry")
+            || text.Contains("biology"))
+        {
+            return StudentKMeansClusterer.CodeNatSci;
+        }
+
+        if (text.Contains("dom_soc_sci") || text.Contains("soc_sci") || text.Contains("social")
+            || text.Contains("khxh") || text.Contains("xã hội") || text.Contains("lịch sử")
+            || text.Contains("địa lý") || text.Contains("địa lí") || text.Contains("gdkt")
+            || text.Contains("history") || text.Contains("geography"))
+        {
+            return StudentKMeansClusterer.CodeSocSci;
+        }
+
+        return null;
+    }
+
+    public static string? ResolveEffectiveDomainCode(
+        string? explicitDomainCode,
+        Class targetClass,
+        string? teacherSpecialty,
+        Guid? focusSkillId,
+        IReadOnlyDictionary<Guid, string> skillDomainMap)
+    {
+        string? fromExplicit = NormalizeDomainCode(explicitDomainCode);
+        if (fromExplicit != null) return fromExplicit;
+
+        if (focusSkillId.HasValue && focusSkillId.Value != Guid.Empty
+            && skillDomainMap.TryGetValue(focusSkillId.Value, out var focusDomain))
+        {
+            string? fromFocus = NormalizeDomainCode(focusDomain);
+            if (fromFocus != null) return fromFocus;
+        }
+
+        string? fromClass = NormalizeDomainCode(targetClass.DomainCode);
+        if (fromClass != null) return fromClass;
+
+        string? fromTeacher = NormalizeDomainCode(teacherSpecialty);
+        if (fromTeacher != null) return fromTeacher;
+
+        return NormalizeDomainCode(targetClass.Name);
+    }
+
+    public static List<LearningProfile> FilterProfilesByDomain(
+        IEnumerable<LearningProfile> profiles,
+        string? effectiveDomainCode,
+        IReadOnlyDictionary<Guid, string> skillDomainMap)
+    {
+        var list = profiles as List<LearningProfile> ?? profiles.ToList();
+        if (string.IsNullOrEmpty(effectiveDomainCode) || skillDomainMap.Count == 0)
+        {
+            return list;
+        }
+
+        return list
+            .Where(p => skillDomainMap.TryGetValue(p.SkillId, out var rawDomain)
+                        && string.Equals(NormalizeDomainCode(rawDomain), effectiveDomainCode, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+    }
+
+    public static int GetDomainSlotIndex(string? domainCode) => domainCode switch
+    {
+        StudentKMeansClusterer.CodeLang => 0,
+        StudentKMeansClusterer.CodeMath => 1,
+        StudentKMeansClusterer.CodeNatSci => 2,
+        StudentKMeansClusterer.CodeSocSci => 3,
+        _ => -1
+    };
+
+    public static string GetDomainLabel(string? domainCode) => domainCode switch
+    {
+        StudentKMeansClusterer.CodeLang => "Ngôn ngữ & Đọc hiểu",
+        StudentKMeansClusterer.CodeMath => "Toán học & Tư duy Logic",
+        StudentKMeansClusterer.CodeNatSci => "Khoa học Tự nhiên",
+        StudentKMeansClusterer.CodeSocSci => "Khoa học Xã hội",
+        _ => "Củng cố kiến thức trọng tâm"
+    };
+
+    public static async Task<string?> TryGetTeacherSpecialtyAsync(
+        IIdentityGrpcClient identityGrpcClient,
+        Guid? teacherId,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        if (!teacherId.HasValue || teacherId.Value == Guid.Empty) return null;
+
+        try
+        {
+            var profile = await identityGrpcClient.GetTeacherProfileAsync(teacherId.Value, ct);
+            return profile.Exists && !string.IsNullOrWhiteSpace(profile.Specialty)
+                ? profile.Specialty
+                : null;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Không thể tra cứu chuyên môn giảng viên {TeacherId} từ Identity gRPC.", teacherId);
+            return null;
+        }
+    }
+
+    public static async Task<(Dictionary<Guid, string> NameMap, Dictionary<Guid, string> DomainMap)> TryLoadSkillMapsAsync(
+        IContentGrpcClient contentGrpcClient,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        var skillNameMap = new Dictionary<Guid, string>();
+        var skillDomainMap = new Dictionary<Guid, string>();
+
+        try
+        {
+            var skillsTree = await contentGrpcClient.GetSkillsTreeAsync(ct);
+            foreach (var node in skillsTree)
+            {
+                if (!Guid.TryParse(node.SkillId.ToString(), out var gId)) continue;
+
+                skillNameMap[gId] = node.Name;
+                var normDomain = NormalizeDomainCode(node.DomainCode)
+                    ?? NormalizeDomainCode(node.DomainName)
+                    ?? NormalizeDomainCode(node.SubjectName);
+                if (!string.IsNullOrEmpty(normDomain))
+                {
+                    skillDomainMap[gId] = normDomain;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Không thể kết nối gRPC Content Service để lấy cây kỹ năng.");
+        }
+
+        return (skillNameMap, skillDomainMap);
+    }
+
+    public static List<ClassMicroGroupDto> BuildGroupDtos(
+        IEnumerable<ClassGroup> groups,
+        IReadOnlyDictionary<Guid, string> studentNames,
+        IReadOnlyDictionary<Guid, List<LearningProfile>> profilesByStudent,
+        IReadOnlyDictionary<Guid, string> skillNameMap,
+        IReadOnlyDictionary<Guid, string> skillDomainMap,
+        string? effectiveDomainCode)
+    {
+        return groups.Select(g =>
+        {
+            var rawWeakIds = !string.IsNullOrEmpty(g.CommonWeakSkillIds)
+                ? JsonSerializer.Deserialize<List<string>>(g.CommonWeakSkillIds) ?? new List<string>()
+                : new List<string>();
+
+            var filteredWeakIds = rawWeakIds
+                .Where(idStr =>
+                {
+                    if (string.IsNullOrEmpty(effectiveDomainCode) || skillDomainMap.Count == 0) return true;
+                    return Guid.TryParse(idStr, out var gid)
+                        && skillDomainMap.TryGetValue(gid, out var dCode)
+                        && string.Equals(dCode, effectiveDomainCode, StringComparison.OrdinalIgnoreCase);
+                })
+                .ToList();
+
+            var weakNames = filteredWeakIds
+                .Select(idStr => Guid.TryParse(idStr, out var gid) && skillNameMap.TryGetValue(gid, out var sName) ? sName : null)
+                .Where(n => !string.IsNullOrEmpty(n))
+                .Select(n => n!)
+                .Distinct()
+                .Take(3)
+                .ToList();
+
+            return new ClassMicroGroupDto(
+                GroupId: g.GroupId,
+                ClassId: g.ClassId,
+                GroupName: g.GroupName,
+                FocusArea: g.FocusArea,
+                CommonWeakSkillIds: filteredWeakIds,
+                RecommendedWorksheetTitle: g.RecommendedWorksheetTitle,
+                AssignedWorksheetId: g.AssignedWorksheetId,
+                AssignedWorksheetTitle: g.AssignedWorksheetTitle,
+                WorksheetAssignedAt: g.WorksheetAssignedAt,
+                CreatedAt: g.CreatedAt,
+                MemberCount: g.Members.Count,
+                Members: g.Members.Select(m =>
+                {
+                    studentNames.TryGetValue(m.StudentId, out var sName);
+                    double? mastery = null;
+                    if (profilesByStudent.TryGetValue(m.StudentId, out var sProfs))
+                    {
+                        var scoped = FilterProfilesByDomain(sProfs, effectiveDomainCode, skillDomainMap);
+                        if (scoped.Count > 0)
+                        {
+                            mastery = Math.Round(scoped.Average(p => p.MasteryScore), 2);
+                        }
+                    }
+
+                    return new ClassGroupMemberDto(
+                        GroupMemberId: m.GroupMemberId,
+                        StudentId: m.StudentId,
+                        JoinedAt: m.JoinedAt,
+                        Name: sName,
+                        Mastery: mastery
+                    );
+                }).ToList(),
+                CommonWeakSkillNames: weakNames
+            );
+        }).ToList();
+    }
+}

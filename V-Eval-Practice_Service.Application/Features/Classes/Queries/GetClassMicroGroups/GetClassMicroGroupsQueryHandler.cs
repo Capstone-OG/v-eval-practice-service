@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.Extensions.Logging;
+using V_Eval_Practice_Service.Application.Common.Graph;
 using V_Eval_Practice_Service.Application.Common.Interfaces;
 using V_Eval_Practice_Service.Application.Common.Interfaces.Repositories;
 using V_Eval_Practice_Service.Application.Common.Models;
@@ -66,73 +67,35 @@ public class GetClassMicroGroupsQueryHandler : IRequestHandler<GetClassMicroGrou
             }
         }
 
-        // Nạp cây kỹ năng để ánh xạ ID kỹ năng sang tên thật
-        var skillNameMap = new Dictionary<Guid, string>();
-        try
-        {
-            var skillsTree = await _contentGrpcClient.GetSkillsTreeAsync(cancellationToken);
-            foreach (var node in skillsTree)
-            {
-                if (Guid.TryParse(node.SkillId.ToString(), out var gId))
-                {
-                    skillNameMap[gId] = node.Name;
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Không thể lấy cây kỹ năng từ Content Service qua gRPC trong GetClassMicroGroups.");
-        }
+        string? teacherSpecialty = await MicroGroupDomainHelper.TryGetTeacherSpecialtyAsync(
+            _identityGrpcClient, targetClass.TeacherId, _logger, cancellationToken);
 
-        // Nạp hồ sơ năng lực của học sinh để hiển thị độ làm chủ
+        // Nạp cây kỹ năng để ánh xạ ID kỹ năng sang tên thật & lọc đúng miền phụ trách
+        var (skillNameMap, skillDomainMap) = await MicroGroupDomainHelper.TryLoadSkillMapsAsync(
+            _contentGrpcClient, _logger, cancellationToken);
+
+        string? effectiveDomainCode = MicroGroupDomainHelper.ResolveEffectiveDomainCode(
+            null,
+            targetClass,
+            teacherSpecialty,
+            null,
+            skillDomainMap
+        );
+
+        // Nạp hồ sơ năng lực của học sinh để hiển thị độ làm chủ đúng trong môn của lớp
         var profiles = studentIds.Count > 0
             ? await _learningProfileRepository.GetByStudentIdsAsync(studentIds, cancellationToken)
             : new List<Domain.Entities.LearningProfile>();
         var profilesByStudent = profiles.GroupBy(p => p.StudentId).ToDictionary(g => g.Key, g => g.ToList());
 
-        var dtos = groups.Select(g => {
-            var weakIds = !string.IsNullOrEmpty(g.CommonWeakSkillIds)
-                ? JsonSerializer.Deserialize<List<string>>(g.CommonWeakSkillIds) ?? new List<string>()
-                : new List<string>();
-
-            var weakNames = weakIds
-                .Select(idStr => Guid.TryParse(idStr, out var gid) && skillNameMap.TryGetValue(gid, out var sName) ? sName : null)
-                .Where(n => !string.IsNullOrEmpty(n))
-                .Select(n => n!)
-                .Distinct()
-                .Take(3)
-                .ToList();
-
-            return new ClassMicroGroupDto(
-                GroupId: g.GroupId,
-                ClassId: g.ClassId,
-                GroupName: g.GroupName,
-                FocusArea: g.FocusArea,
-                CommonWeakSkillIds: weakIds,
-                RecommendedWorksheetTitle: g.RecommendedWorksheetTitle,
-                AssignedWorksheetId: g.AssignedWorksheetId,
-                AssignedWorksheetTitle: g.AssignedWorksheetTitle,
-                WorksheetAssignedAt: g.WorksheetAssignedAt,
-                CreatedAt: g.CreatedAt,
-                MemberCount: g.Members.Count,
-                Members: g.Members.Select(m => {
-                    studentNames.TryGetValue(m.StudentId, out var sName);
-                    double? mastery = null;
-                    if (profilesByStudent.TryGetValue(m.StudentId, out var sProfs) && sProfs.Count > 0)
-                    {
-                        mastery = Math.Round(sProfs.Average(p => p.MasteryScore), 2);
-                    }
-                    return new ClassGroupMemberDto(
-                        GroupMemberId: m.GroupMemberId,
-                        StudentId: m.StudentId,
-                        JoinedAt: m.JoinedAt,
-                        Name: sName,
-                        Mastery: mastery
-                    );
-                }).ToList(),
-                CommonWeakSkillNames: weakNames
-            );
-        }).ToList();
+        var dtos = MicroGroupDomainHelper.BuildGroupDtos(
+            groups,
+            studentNames,
+            profilesByStudent,
+            skillNameMap,
+            skillDomainMap,
+            effectiveDomainCode
+        );
 
         return Result<List<ClassMicroGroupDto>>.Success(dtos);
     }
