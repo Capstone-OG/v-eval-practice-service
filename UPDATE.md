@@ -1,8 +1,8 @@
-# CẬP NHẬT TIẾN ĐỘ - V-EVAL PRACTICE SERVICE
+# [29/11/2026]
 
-## [26/11/2026] - Phân Giải Họ Tên Thí Sinh Cho Hàng Đợi Kiểm Tra Bất Thường, Đóng Học Phí Theo 2 Đợt & Dọn Sạch Seed Hardcode
-
-- **Phân giải họ tên thí sinh bài thi bất thường (`FlaggedMockExamDto.cs`, `GetFlaggedSubmissionsQuery.cs`, `GetMockExamDetailDtos.cs`, `GetMockExamDetailQueryHandler.cs`)**: Tiêm `IIdentityGrpcClient` gọi hàng loạt `GetStudentNamesAsync` để trả kèm `StudentName` và `SubmittedAt` cho cả danh sách bài thi bị gắn cờ lẫn chi tiết hồ sơ giám sát.
-- **Thanh toán theo đợt (`PaymentsController.cs`, `CreatePaymentLinkCommand.cs`, `CreatePaymentLinkCommandHandler.cs`)**: Hỗ trợ nhận và lưu `TermId` khi tạo đơn đăng ký & link thanh toán PayOS theo Đợt 1 / Đợt 2.
-- **Dọn sạch hardcode (`Program.cs`)**: Gỡ toàn bộ khối seed dữ liệu demo hardcode (~456 dòng) khỏi quá trình khởi động service, chỉ giữ lại phần khởi tạo cấu trúc bảng an toàn.
-- **Kiểm thử**: `dotnet build` (`V-Eval-Practice_Service.API`) đạt 0 lỗi, 0 cảnh báo; `dotnet test --no-restore` đạt 20/20 Passed.
+- **Post-Exam Outcome Tracking & Student Drill-Down (`V-Eval-Practice_Service`)**:
+  - Implemented `RealExamResult` and `CohortOutcomeSummary` domain entities mapped to `v_eval_outcome` schema in `PracticeDbContext` and idempotent startup DDL in `Program.cs`.
+  - Implemented `OutcomeAnalyticsCalculator`, `OutcomeTrackingService`, and `OutcomesController` (`/api/v1/outcome` & `/api/practice/outcome`):
+    - Student self-reported official V-ACT score submission and update (`my-real-exam`, `my-outcome`) with immutable `BASELINE` and `COURSE_END` snapshots.
+    - Campus-scoped outcome report (`campus-report`) and cross-campus system report (`system-report`) enforcing `N >= 5` cohort aggregation threshold, enriched `StudentResults` (student full name, email, school name, normalized course name), and proof verification (`PATCH real-exams/{examResultId}/verify`).
+  - Added unit test suite `PostExamOutcomeTrackingTests.cs` (**31/31** xUnit tests passing, `0` warnings, `0` errors).
