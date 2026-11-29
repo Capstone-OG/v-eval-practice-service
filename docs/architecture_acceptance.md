@@ -1335,3 +1335,20 @@
 - **Identity gRPC Batch Enrichment**: Updated `GetFlaggedSubmissionsQueryHandler` and `GetMockExamDetailQueryHandler` to inject `IIdentityGrpcClient` and resolve real student full names (`StudentName`) via `GetStudentNamesAsync`, eliminating raw GUID display in teacher proctoring queues and review modals.
 - **Submission Timestamp Alignment**: Extended `FlaggedMockExamDto` with `SubmittedAt` (`null` while `IN_PROGRESS`, `CompletedAt` once submitted) while maintaining positional backward compatibility.
 - **Verification**: `dotnet build V-Eval-Practice_Service.API.csproj` succeeded with 0 warnings and 0 errors; `dotnet test --no-restore` passed 20/20 unit tests.
+
+## [29/11/2026] Post-Exam Outcome Tracking & Training Effectiveness Evaluation Acceptance (`v_eval_outcome`)
+- **Two-Table Core Schema (`RealExamResults`, `CohortOutcomeSummaries`)**: Implemented strict OS-01 compliance by consolidating `v_eval_outcome` into two lean aggregates without university admission or major-selection tracking.
+- **Immutable Baseline & Course-End Snapshots (`BR-B`)**: Automatically attaches the student's earliest completed diagnostic score (`BASELINE`, scaled 0–1200) and end-of-course forecast (`COURSE_END` with `+-1.96 SEM` bounds) while rejecting client-supplied snapshot overrides or admission fields (`OS-01`, `BR-A`).
+- **Exception Flows, RBAC & k-Anonymity (`BR-C`, `BR-D`, `BR-E`, `BR-F`)**: Preserves official scores even when baseline is absent (`ScoreGain = null`), excludes pre-completion exam attempts from forecast accuracy metrics, enforces student ownership and manager `campusId` isolation, and suppresses cohort statistics whenever `N < 5`.
+- **Verification**: `dotnet build` succeeded with 0 warnings and 0 errors; `dotnet test` passed **31/31** unit tests.
+
+## Post-Exam Outcome Tracking - Demo Data & UI Polish (29/11/2026)
+- Outcome data lives in `v_eval_outcome.RealExamResults`; cohort metrics are computed on the fly with a minimum sample of 5 students per group.
+- UI no longer exposes internal spec codes; course names are normalized (`Học phí` -> `Khóa`) in both backend DTOs and frontend utils.
+- Manager scope: sidebar shows the assigned campus with campus-scoped teacher and class counts; Director sees system-wide totals.
+
+
+## Student-Level Outcome Breakdown & Verification (29/11/2026)
+- `GetCampusOutcomeReportAsync` and `GetSystemOutcomeReportAsync` return `StudentResults` enriched with student identity metadata and course codes while enforcing campus isolation for Academic Managers.
+- `VerifyRealExamResultAsync` allows Academic Managers (within campus scope) and Academic Directors to verify or unverify attached score reports.
+
