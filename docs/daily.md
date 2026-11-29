@@ -10,6 +10,19 @@
   - Đối chiếu miền chuẩn từ `ContentGrpcClient.GetSkillsTreeAsync` khi lọc cột/ô Heatmap (`ResolveCanonicalDomain`), cập nhật `SkillName` & `DomainCode` trong `ClassHeatmapRepository`, và nâng tiền tố cache `heatmap:v2:...`.
 - **Kiểm Thử**: Bổ sung unit test trong [`MicroGroupDomainScopingTests.cs`](../V-Eval-Practice_Service.Tests/Features/Classes/MicroGroupDomainScopingTests.cs); `dotnet test --no-restore` đạt **35/35 Passed (100%)**.
 
+## [29/11/2026] - Triển Khai Phân Hệ Theo Dõi Kết Quả Thi Thật & Đánh Giá Hiệu Quả Đào Tạo (`v_eval_outcome` — OS-01, BR-A -> BR-F)
+
+- **Mô Hình 2 Bảng Lõi CSDL `v_eval_outcome` ([`RealExamResult.cs`](../V-Eval-Practice_Service.Domain/Entities/RealExamResult.cs), [`CohortOutcomeSummary.cs`](../V-Eval-Practice_Service.Domain/Entities/CohortOutcomeSummary.cs), [`PracticeDbContext.cs`](../V-Eval-Practice_Service.Infrastructure/Persistence/PracticeDbContext.cs), [`Program.cs`](../V-Eval-Practice_Service.API/Program.cs))**:
+  - Tinh gọn schema `v_eval_outcome` thành 2 bảng lõi chuẩn OS-01: `RealExamResults` (lưu điểm thi ĐGNL chính thức tự khai gắn tự động 2 bản chụp bất biến `BASELINE` & `COURSE_END`) và `CohortOutcomeSummaries` (bảng tổng hợp chỉ số theo khóa học và cơ sở).
+  - Bổ sung khởi tạo DDL an toàn (`CREATE SCHEMA / TABLE IF NOT EXISTS`, `ALTER TABLE ADD COLUMN IF NOT EXISTS`) khi khởi động dịch vụ.
+- **Động Cơ Kiểm Tra Nghiệp Vụ & Tính Chỉ Số ([`OutcomeAnalyticsCalculator.cs`](../V-Eval-Practice_Service.Application/Features/Outcomes/Services/OutcomeAnalyticsCalculator.cs), [`OutcomeTrackingService.cs`](../V-Eval-Practice_Service.Infrastructure/Services/OutcomeTrackingService.cs))**:
+  - **OS-01 & BR-A/BR-B**: Chặn tuyệt đối các trường kết quả trúng tuyển đại học/ngành và chặn mạo danh sửa bản chụp `BASELINE` / `COURSE_END`.
+  - **Luồng ngoại lệ 1–4**: Xử lý học sinh chưa có điểm đầu vào (`ScoreGain = null`), học sinh thi trước ngày bế giảng khóa (`IsEligibleForForecastEval = false`), từ chối nộp trùng đợt thi (`409 Conflict` kèm hướng dẫn sửa bản đã nộp), và kiểm tra điểm `0..1200` + ngày thi không ở tương lai.
+  - **BR-C, BR-E & BR-F**: Luôn gắn nhãn tự khai (`IsSelfReported = true`), ẩn toàn bộ thống kê tổng hợp khi nhóm có `< 5` học sinh (`k-anonymity`), và trả kèm cỡ mẫu `n` cùng số bản ghi bị loại trừ cho từng chỉ số.
+- **Bộ API RESTful Phân Quyền RBAC ([`OutcomesController.cs`](../V-Eval-Practice_Service.API/Controllers/OutcomesController.cs))**:
+  - Cung cấp `POST /api/v1/outcome/my-real-exam`, `PUT /api/v1/outcome/my-real-exam/{examResultId}`, `GET /api/v1/outcome/my-outcome` (Student), `GET /api/v1/outcome/campus-report` (Academic Manager khóa theo `campusId`), và `GET /api/v1/outcome/system-report` (Academic Director).
+- **Kiểm Thử**: `dotnet build` đạt **0 lỗi, 0 cảnh báo**; `dotnet test` đạt **31/31 Passed**.
+
 ## [28/11/2026] - Lọc Nhóm Học Tập Vi Mô & Ma Trận Nhiệt Đúng Môn/Miền Phụ Trách Của Giáo Viên (`AutoPartitionMicroGroups`, `GetClassMicroGroups`, `GetClassHeatmap`)
 
 - **Chuẩn Hóa & Tách Miền Chuyên Môn (`MicroGroupDomainHelper.cs`, `ClassMicroClusterer.cs`)**:
@@ -1585,3 +1598,16 @@
 ### [24/11/2026 - Cập nhật chiều] Lưu trạng thái Pha Preview vào DB & Auto-Migration Startup
 - Bổ sung cột `preview_submission_json` vào `StageProgress.cs`, `PracticeDbContext.cs`, `Program.cs`, `SubmitPreviewCommandHandler.cs`, `StartStageDtos.cs` và `StartStageCommandHandler.cs`.
 - Bổ sung auto `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` trong `Program.cs` cho cả cột phê duyệt lộ trình và cột Preview.
+
+## [29/11/2026] Outcome Tracking - demo data & UI polish
+- Seeded 19 RealExamResults (CS1 + CS2) and 4 CohortOutcomeSummaries rows from real snapshots.
+- Redesigned Outcome pages (student card, modal, manager/director report); removed internal rule codes and disclaimer box.
+- Fixed course display name prefix, campus name mapping, sidebar Manager/Director counts, Director navbar term pill.
+- Verified: 31/31 xUnit, 120/120 frontend tests, clean builds.
+
+
+## [29/11/2026] Outcome Student-Level Drill-Down & Proof Verification
+- Added enriched `StudentResults` list and `PATCH /api/v1/outcome/real-exams/{id}/verify` endpoint in Practice Service.
+- Added searchable/filterable student outcome breakdown table, interactive course drill-down, and Student Outcome Detail Modal in `PostExamOutcomeReportPanel.jsx`.
+- Verified 31/31 xUnit tests and 121/121 frontend unit tests with 0 build warnings/errors.
+

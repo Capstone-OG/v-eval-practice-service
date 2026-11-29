@@ -1349,3 +1349,10 @@
 - **Accurate Heatmap Aggregation Without Synthetic Padding (`ClassHeatmapAggregatorService.cs`, `GetClassHeatmapQueryHandler.cs`, `ClassHeatmapRepository.cs`)**:
   - Removed artificial `0.1000` (10%) padding for unassessed students, backfilled missing cells from real `LearningProfiles` where present, computed column averages/struggling rates strictly over assessed students, aligned summary and cell domain filtering with live `SkillsTree` canonical domains, and upgraded the cache namespace to `heatmap:v2:`.
 - **Verification**: Expanded `MicroGroupDomainScopingTests.cs`; `dotnet test --no-restore` passed **35/35** unit tests (100%).
+
+## [29/11/2026] Post-Exam Outcome Tracking & Training Effectiveness Evaluation Acceptance (`v_eval_outcome`)
+- **Two-Table Core Schema (`RealExamResults`, `CohortOutcomeSummaries`)**: Implemented strict OS-01 compliance by consolidating `v_eval_outcome` into two lean aggregates without university admission or major-selection tracking.
+- **Immutable Baseline & Course-End Snapshots (`BR-B`)**: Automatically attaches the student's earliest completed diagnostic score (`BASELINE`, scaled 0–1200) and end-of-course forecast (`COURSE_END` with `+-1.96 SEM` bounds) while rejecting client-supplied snapshot overrides or admission fields (`OS-01`, `BR-A`).
+- **Exception Flows, RBAC & k-Anonymity (`BR-C`, `BR-D`, `BR-E`, `BR-F`)**: Preserves official scores even when baseline is absent (`ScoreGain = null`), excludes pre-completion exam attempts from forecast accuracy metrics, enforces student ownership and manager `campusId` isolation, and suppresses cohort statistics whenever `N < 5`.
+- **Student-Level Outcome Breakdown & Verification**: `GetCampusOutcomeReportAsync` and `GetSystemOutcomeReportAsync` return `StudentResults` enriched with student identity metadata and course codes, and `VerifyRealExamResultAsync` allows Managers/Directors to verify attached score reports.
+- **Verification**: `dotnet build` succeeded with 0 warnings and 0 errors; `dotnet test` passed **31/31** unit tests.
