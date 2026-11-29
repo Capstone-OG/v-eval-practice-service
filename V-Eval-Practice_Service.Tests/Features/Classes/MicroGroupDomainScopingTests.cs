@@ -13,12 +13,72 @@ public class MicroGroupDomainScopingTests
     [InlineData("Sử dụng Ngôn ngữ - Cơ bản 01", "DOM_LANG")]
     [InlineData("Ngữ văn", "DOM_LANG")]
     [InlineData("Toán học & Tư duy Logic", "DOM_MATH")]
+    [InlineData("Tư duy Logic & Phân tích số liệu", "DOM_MATH")]
+    [InlineData("Toán · Tối ưu hóa lộ trình", "DOM_MATH")]
     [InlineData("Vật lý", "DOM_NAT_SCI")]
     [InlineData("Khoa học Xã hội", "DOM_SOC_SCI")]
+    [InlineData("GENERAL", null)]
     [InlineData("", null)]
     public void NormalizeDomainCode_MapsExpectedDomains(string input, string? expected)
     {
         Assert.Equal(expected, MicroGroupDomainHelper.NormalizeDomainCode(input));
+    }
+
+    [Fact]
+    public void BuildGroupDtos_RebuildsStaleCrossDomainTitlesFromFilteredSkills()
+    {
+        var mathSkill1 = Guid.NewGuid();
+        var mathSkill2 = Guid.NewGuid();
+        var englishSkill = Guid.NewGuid();
+        var studentId = Guid.NewGuid();
+
+        var skillNameMap = new Dictionary<Guid, string>
+        {
+            [mathSkill1] = "Bài toán tối ưu thực tiễn",
+            [mathSkill2] = "Biểu diễn miền nghiệm BPT",
+            [englishSkill] = "Pattern 1: Core Grammar Mastery"
+        };
+
+        var skillDomainMap = new Dictionary<Guid, string>
+        {
+            [mathSkill1] = "DOM_MATH",
+            [mathSkill2] = "DOM_MATH",
+            [englishSkill] = "DOM_LANG"
+        };
+
+        var staleGroup = new ClassGroup
+        {
+            GroupId = Guid.NewGuid(),
+            ClassId = Guid.NewGuid(),
+            GroupName = "Nhóm 01 - Bàn trọng tâm: Pattern 1: Core Grammar Mastery & Bài toán tối ưu thực tiễn",
+            FocusArea = "Pattern 1: Core Grammar Mastery & Bài toán tối ưu thực tiễn",
+            CommonWeakSkillIds = System.Text.Json.JsonSerializer.Serialize(new[]
+            {
+                englishSkill.ToString(),
+                mathSkill1.ToString(),
+                mathSkill2.ToString()
+            }),
+            RecommendedWorksheetTitle = "Phiếu bài tập vi mô: Pattern 1: Core Grammar Mastery",
+            Members = new List<ClassGroupMember>
+            {
+                new() { GroupMemberId = Guid.NewGuid(), StudentId = studentId, JoinedAt = DateTime.UtcNow }
+            }
+        };
+
+        var dtos = MicroGroupDomainHelper.BuildGroupDtos(
+            new[] { staleGroup },
+            new Dictionary<Guid, string> { [studentId] = "Vũ Bảo Hân" },
+            new Dictionary<Guid, List<LearningProfile>>(),
+            skillNameMap,
+            skillDomainMap,
+            "DOM_MATH"
+        );
+
+        Assert.Single(dtos);
+        Assert.DoesNotContain("Pattern 1", dtos[0].GroupName);
+        Assert.DoesNotContain("Pattern 1", dtos[0].FocusArea);
+        Assert.Contains("Bài toán tối ưu thực tiễn", dtos[0].FocusArea);
+        Assert.Equal(2, dtos[0].CommonWeakSkillIds.Count);
     }
 
     [Fact]

@@ -20,6 +20,7 @@ public static class MicroGroupDomainHelper
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;
         string text = raw.Trim().ToLowerInvariant();
+        if (text == "general" || text == "all" || text == "tổng hợp") return null;
 
         if (text.Contains("dom_lang") || text.Contains("language") || text.Contains("ngôn ngữ")
             || text.Contains("ngữ văn") || text.Contains("tiếng việt") || text.Contains("tiếng anh")
@@ -36,7 +37,7 @@ public static class MicroGroupDomainHelper
 
         if (text.Contains("dom_nat_sci") || text.Contains("nat_sci") || text.Contains("natural")
             || text.Contains("khtn") || text.Contains("tự nhiên") || text.Contains("vật lý")
-            || text.Contains("vật lí") || text.Contains("hóa học") || text.Contains("hóa")
+            || text.Contains("vật lí") || text.Contains("hóa học") || text.Contains("hoá học")
             || text.Contains("sinh học") || text.Contains("physics") || text.Contains("chemistry")
             || text.Contains("biology"))
         {
@@ -153,9 +154,10 @@ public static class MicroGroupDomainHelper
                 if (!Guid.TryParse(node.SkillId.ToString(), out var gId)) continue;
 
                 skillNameMap[gId] = node.Name;
-                var normDomain = NormalizeDomainCode(node.DomainCode)
+                var normDomain = NormalizeDomainCode(node.SubjectName)
+                    ?? NormalizeDomainCode(node.DomainCode)
                     ?? NormalizeDomainCode(node.DomainName)
-                    ?? NormalizeDomainCode(node.SubjectName);
+                    ?? NormalizeDomainCode(node.Name);
                 if (!string.IsNullOrEmpty(normDomain))
                 {
                     skillDomainMap[gId] = normDomain;
@@ -178,7 +180,7 @@ public static class MicroGroupDomainHelper
         IReadOnlyDictionary<Guid, string> skillDomainMap,
         string? effectiveDomainCode)
     {
-        return groups.Select(g =>
+        return groups.Select((g, idx) =>
         {
             var rawWeakIds = !string.IsNullOrEmpty(g.CommonWeakSkillIds)
                 ? JsonSerializer.Deserialize<List<string>>(g.CommonWeakSkillIds) ?? new List<string>()
@@ -202,13 +204,39 @@ public static class MicroGroupDomainHelper
                 .Take(3)
                 .ToList();
 
+            string storedFocusArea = g.FocusArea ?? string.Empty;
+            bool hadCrossDomainFiltered = rawWeakIds.Count > filteredWeakIds.Count;
+            bool focusNeedsRebuild = hadCrossDomainFiltered;
+            if (!focusNeedsRebuild && !string.IsNullOrEmpty(effectiveDomainCode) && weakNames.Count > 0)
+            {
+                var topNames = weakNames.Take(2).ToList();
+                bool matchesAllTop = topNames.All(wn => storedFocusArea.Contains(wn, StringComparison.OrdinalIgnoreCase));
+                if (!matchesAllTop)
+                {
+                    focusNeedsRebuild = true;
+                }
+            }
+
+            string effectiveFocusArea = storedFocusArea;
+            string effectiveGroupName = g.GroupName ?? string.Empty;
+            string? effectiveWorksheetTitle = g.RecommendedWorksheetTitle;
+
+            if (focusNeedsRebuild)
+            {
+                effectiveFocusArea = weakNames.Count > 0
+                    ? string.Join(" & ", weakNames.Take(2))
+                    : GetDomainLabel(effectiveDomainCode);
+                effectiveGroupName = $"Nhóm {idx + 1:D2} - Bàn trọng tâm: {effectiveFocusArea}";
+                effectiveWorksheetTitle = $"Phiếu bài tập vi mô: Củng cố {effectiveFocusArea}";
+            }
+
             return new ClassMicroGroupDto(
                 GroupId: g.GroupId,
                 ClassId: g.ClassId,
-                GroupName: g.GroupName,
-                FocusArea: g.FocusArea,
+                GroupName: effectiveGroupName,
+                FocusArea: effectiveFocusArea,
                 CommonWeakSkillIds: filteredWeakIds,
-                RecommendedWorksheetTitle: g.RecommendedWorksheetTitle,
+                RecommendedWorksheetTitle: effectiveWorksheetTitle,
                 AssignedWorksheetId: g.AssignedWorksheetId,
                 AssignedWorksheetTitle: g.AssignedWorksheetTitle,
                 WorksheetAssignedAt: g.WorksheetAssignedAt,

@@ -1341,3 +1341,11 @@
 - **Cross-Domain Leakage Prevention**: Scoped student `LearningProfiles`, K-Means feature vectors, weak-skill selections, and member `Mastery` averages strictly to `effectiveDomainCode`, preventing cross-subject skills (e.g. Math, Physics, History) from appearing in a Language class's micro-groups.
 - **Teacher Ownership & Explicit Focus Support**: Wired `AutoPartitionMicroGroupsRequestDto` (`DomainCode`, `FocusSkillId`, `FocusSkillName`, `TargetStudentIds`) and JWT teacher ownership enforcement (`targetClass.TeacherId == RequestingTeacherId`) in `ClassesController`. Also scoped `GetClassHeatmapQueryHandler` (`ClassType == 1`) by `effectiveDomainCode`.
 - **Verification**: Added `MicroGroupDomainScopingTests.cs`; `dotnet test --no-restore` passed 31/31 tests; `V-Eval-Practice_Service.API` compiled with 0 errors and 0 warnings.
+
+## [29/11/2026] Data-Driven Micro-Group Title Synchronization & Authentic Heatmap Aggregation Acceptance
+- **Canonical Taxonomy Precedence & Stale Title Self-Healing (`MicroGroupDomainHelper.cs`)**:
+  - Removed bare `"hóa"` substring matching (which previously false-matched `"tối ưu hóa"` to `DOM_NAT_SCI`), treated `"GENERAL"`/`"ALL"` as unset, and resolved skill domains using `SubjectName` before `DomainCode`/`DomainName`.
+  - Updated `BuildGroupDtos` to automatically rebuild `FocusArea`, `GroupName`, and `RecommendedWorksheetTitle` from domain-filtered skills whenever stored DB records contain cross-domain skills or drifted group titles.
+- **Accurate Heatmap Aggregation Without Synthetic Padding (`ClassHeatmapAggregatorService.cs`, `GetClassHeatmapQueryHandler.cs`, `ClassHeatmapRepository.cs`)**:
+  - Removed artificial `0.1000` (10%) padding for unassessed students, backfilled missing cells from real `LearningProfiles` where present, computed column averages/struggling rates strictly over assessed students, aligned summary and cell domain filtering with live `SkillsTree` canonical domains, and upgraded the cache namespace to `heatmap:v2:`.
+- **Verification**: Expanded `MicroGroupDomainScopingTests.cs`; `dotnet test --no-restore` passed **35/35** unit tests (100%).

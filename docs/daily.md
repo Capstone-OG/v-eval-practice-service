@@ -1,5 +1,15 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - PRACTICE SERVICE
 
+## [29/11/2026] - Đồng Bộ Tiêu Đề Nhóm Vi Mô Cũ, Bỏ Nhồi Điểm Giả Heatmap (`0.10`) & Chặn Chéo Môn Theo Dữ Liệu Thực (`MicroGroupDomainHelper`, `ClassHeatmapAggregatorService`, `GetClassHeatmapQueryHandler`)
+
+- **Chuẩn Hóa Đọc & Lọc Nhóm Vi Mô ([`MicroGroupDomainHelper.cs`](../V-Eval-Practice_Service.Application/Common/Graph/MicroGroupDomainHelper.cs))**:
+  - Loại bỏ từ khóa con `"hóa"` dễ gây nhận nhầm `"tối ưu hóa"` sang Hóa học (`DOM_NAT_SCI`), bỏ qua chuỗi `"GENERAL"`/`"ALL"`/`"Tổng hợp"`, đồng thời ưu tiên suy miền từ `SubjectName` trước `DomainCode` trong `TryLoadSkillMapsAsync`.
+  - Cập nhật `BuildGroupDtos` tự động dựng lại `FocusArea`, `GroupName` và `RecommendedWorksheetTitle` từ danh sách chuyên đề hợp lệ thuộc đúng môn khi bản ghi nhóm lưu trong DB có kỹ năng khác miền hoặc tiêu đề bị lệch, áp dụng đồng nhất cho mọi lớp và tài khoản giảng viên.
+- **Chuẩn Hóa Tổng Hợp & Truy Vấn Ma Trận Nhiệt ([`ClassHeatmapAggregatorService.cs`](../V-Eval-Practice_Service.Infrastructure/Services/ClassHeatmapAggregatorService.cs), [`GetClassHeatmapQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Classes/Queries/GetClassHeatmap/GetClassHeatmapQueryHandler.cs), [`ClassHeatmapRepository.cs`](../V-Eval-Practice_Service.Infrastructure/Persistence/Repositories/ClassHeatmapRepository.cs))**:
+  - Bỏ cơ chế tự điền điểm giả `0.1000` cho học sinh chưa có dữ liệu ở chuyên đề; tính `AveragePlt`, `StrugglingRate` và `StdDevPlt` trên tập học sinh thực sự đã có dữ liệu (kết hợp bổ sung từ `LearningProfiles`).
+  - Đối chiếu miền chuẩn từ `ContentGrpcClient.GetSkillsTreeAsync` khi lọc cột/ô Heatmap (`ResolveCanonicalDomain`), cập nhật `SkillName` & `DomainCode` trong `ClassHeatmapRepository`, và nâng tiền tố cache `heatmap:v2:...`.
+- **Kiểm Thử**: Bổ sung unit test trong [`MicroGroupDomainScopingTests.cs`](../V-Eval-Practice_Service.Tests/Features/Classes/MicroGroupDomainScopingTests.cs); `dotnet test --no-restore` đạt **35/35 Passed (100%)**.
+
 ## [28/11/2026] - Lọc Nhóm Học Tập Vi Mô & Ma Trận Nhiệt Đúng Môn/Miền Phụ Trách Của Giáo Viên (`AutoPartitionMicroGroups`, `GetClassMicroGroups`, `GetClassHeatmap`)
 
 - **Chuẩn Hóa & Tách Miền Chuyên Môn (`MicroGroupDomainHelper.cs`, `ClassMicroClusterer.cs`)**:

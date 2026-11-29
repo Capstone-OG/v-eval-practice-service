@@ -1,9 +1,10 @@
 # CẬP NHẬT TIẾN ĐỘ - V-EVAL PRACTICE SERVICE
 
-## [28/11/2026] - Lọc Nhóm Học Tập Vi Mô & Ma Trận Nhiệt Đúng Môn/Chuyên Môn Của Giáo Viên
+## [29/11/2026] - Chuẩn Hóa Tiêu Đề Nhóm Vi Mô Cũ, Lọc Miền Theo Dữ Liệu Thực & Bỏ Nhồi Điểm Giả Heatmap (`0.10`)
 
-- **Lọc đúng môn học & chuyên môn giảng viên (`MicroGroupDomainHelper.cs`, `ClassMicroClusterer.cs`, `AutoPartitionMicroGroupsCommandHandler.cs`, `GetClassMicroGroupsQueryHandler.cs`)**:
-  - Xác định miền hiệu dụng từ `DomainCode` của lớp hoặc `Specialty` của giảng viên (qua `IdentityGrpcClient.GetTeacherProfileAsync`), lọc chặt `LearningProfiles`, vector K-Means, danh sách chuyên đề yếu và điểm `Mastery` theo đúng miền/môn của lớp (loại bỏ triệt để hiện tượng lớp Sử dụng Ngôn ngữ gợi ý nhầm chuyên đề Toán/Lý/Sử).
-  - Mở rộng `AutoPartitionMicroGroupsRequestDto` & `AutoPartitionMicroGroupsCommand` hỗ trợ `DomainCode`, `FocusSkillId`, `FocusSkillName`, `TargetStudentIds` và kiểm tra quyền `targetClass.TeacherId` cho role `TEACHER` tại `ClassesController.cs`.
-  - Đồng bộ lọc `GetClassHeatmapQueryHandler.cs` theo `effectiveDomainCode` cho các lớp chuyên đề (`ClassType == 1`).
-- **Kiểm thử**: `dotnet test --no-restore` đạt **31/31 Passed** (gồm `MicroGroupDomainScopingTests.cs`); `dotnet build V-Eval-Practice_Service.API.csproj` đạt **0 lỗi, 0 cảnh báo**.
+- **Tự đồng bộ tiêu đề nhóm cũ & chuẩn hóa ánh xạ miền ([MicroGroupDomainHelper.cs](./V-Eval-Practice_Service.Application/Common/Graph/MicroGroupDomainHelper.cs))**:
+  - Sửa từ khóa `"hóa"` tránh nhận nhầm `"tối ưu hóa"` sang Hóa học, bỏ qua `"GENERAL"`, ưu tiên phân loại miền theo `SubjectName` trước `DomainCode`.
+  - Bổ sung cơ chế tự dựng lại `FocusArea`, `GroupName` và `RecommendedWorksheetTitle` trong `BuildGroupDtos` khi nhóm lưu cũ còn sót kỹ năng/tiêu đề khác miền.
+- **Chuẩn hóa Heatmap trên dữ liệu thật ([ClassHeatmapAggregatorService.cs](./V-Eval-Practice_Service.Infrastructure/Services/ClassHeatmapAggregatorService.cs), [GetClassHeatmapQueryHandler.cs](./V-Eval-Practice_Service.Application/Features/Classes/Queries/GetClassHeatmap/GetClassHeatmapQueryHandler.cs), [ClassHeatmapRepository.cs](./V-Eval-Practice_Service.Infrastructure/Persistence/Repositories/ClassHeatmapRepository.cs))**:
+  - Bỏ nhồi điểm giả `0.1000` cho học sinh chưa học chuyên đề; tính `AveragePlt` và `StrugglingRate` trên các học sinh thực sự có điểm (kết hợp `LearningProfiles`), lọc cột/ô theo miền chuẩn `SkillsTree` và tách key cache `heatmap:v2:...`.
+- **Kiểm thử**: Bổ sung test trong [MicroGroupDomainScopingTests.cs](./V-Eval-Practice_Service.Tests/Features/Classes/MicroGroupDomainScopingTests.cs); `dotnet test --no-restore` đạt **35/35 Passed (100%)**.
