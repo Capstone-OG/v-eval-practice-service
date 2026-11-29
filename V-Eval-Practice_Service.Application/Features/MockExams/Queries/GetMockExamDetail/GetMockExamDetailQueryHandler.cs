@@ -66,7 +66,9 @@ public class GetMockExamDetailQueryHandler : IRequestHandler<GetMockExamDetailQu
             }
         }
 
-        var answerDtos = (submission.Answers ?? Enumerable.Empty<Domain.Entities.SubmissionAnswer>())
+        var deduplicatedAnswers = DeduplicateAnswers(submission.Answers);
+
+        var answerDtos = deduplicatedAnswers
             .Select((a, idx) =>
             {
                 ExamQuestionKeyDto? keyInfo = null;
@@ -81,7 +83,9 @@ public class GetMockExamDetailQueryHandler : IRequestHandler<GetMockExamDetailQu
                     Content: keyInfo?.Content,
                     Options: keyInfo?.Options,
                     Explanation: keyInfo?.Explanation,
-                    SkillName: keyInfo?.SkillName
+                    SkillName: keyInfo?.SkillName,
+                    PassageTitle: keyInfo?.PassageTitle,
+                    PassageContent: keyInfo?.PassageContent
                 );
             })
             .OrderBy(a => a.QuestionOrder)
@@ -126,5 +130,23 @@ public class GetMockExamDetailQueryHandler : IRequestHandler<GetMockExamDetailQu
         );
 
         return Result<GetMockExamDetailResponseDto>.Success(response);
+    }
+
+    public static System.Collections.Generic.List<Domain.Entities.SubmissionAnswer> DeduplicateAnswers(
+        System.Collections.Generic.IEnumerable<Domain.Entities.SubmissionAnswer>? answers)
+    {
+        if (answers == null)
+        {
+            return new System.Collections.Generic.List<Domain.Entities.SubmissionAnswer>();
+        }
+
+        return answers
+            .GroupBy(a => a.QuestionId)
+            .Select(g => g
+                .OrderByDescending(a => !string.IsNullOrWhiteSpace(a.SelectedOption))
+                .ThenByDescending(a => a.IsCorrect)
+                .ThenByDescending(a => a.TimeSpentSeconds)
+                .First())
+            .ToList();
     }
 }

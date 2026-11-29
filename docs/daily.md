@@ -6,7 +6,10 @@
   - Chuyển sang gọi `GetMilestoneQuizReadOnlyAsync(Guid.Empty, request.ExamId, 120)` để tránh sinh nhầm đề `TOPICAL_PRACTICE`, đồng thời mở rộng `MockExamQuestionDto` bổ sung `PassageTitle` và `PassageContent` để Web Client hiển thị ngữ liệu đọc hiểu V-ACT.
   - Xóa bỏ cơ chế `GenerateFallbackMockQuestions` (hardcode 10 câu `[Câu hỏi mô phỏng 1..10]`); trả lỗi tường minh (`MockExam.ContentServiceUnavailable` / `MockExam.QuestionsNotFound`) nếu gRPC lỗi hoặc đề không có câu hỏi.
   - Tự động chữa lành `existingActive.TotalQuestions` khi khôi phục phiên `IN_PROGRESS` cũ từng bị lưu nhầm `10` câu sang đúng `questions.Count` thực tế (`120`/`119`/`116`).
-- **Kiểm Thử**: Bổ sung [`StartMockExamCommandHandlerTests.cs`](../V-Eval-Practice_Service.Tests/Features/MockExams/StartMockExamCommandHandlerTests.cs); `dotnet test --no-restore` đạt **49/49 Passed**; `V-Eval-Practice_Service.API` build **0 lỗi, 0 cảnh báo**.
+- **Khử Trùng Lặp Đáp Án & Bổ Sung `Passage` Khi Xem Lại Chi Tiết Bài Thi Thử ([`GetMockExamDetailQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/Queries/GetMockExamDetail/GetMockExamDetailQueryHandler.cs), [`GetMockExamDetailDtos.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/DTOs/GetMockExamDetailDtos.cs))**:
+  - Thêm `DeduplicateAnswers` lọc trùng `SubmissionAnswers` theo `QuestionId` (ưu tiên bản ghi có `SelectedOption`), tránh trả về số câu nhân đôi (`232` thay vì `116`) trong lịch sử bài thi.
+  - Mở rộng `MockExamAnswerDetailDto` truyền kèm `PassageTitle` và `PassageContent` để học sinh xem lại ngữ liệu đọc hiểu trong lịch sử.
+- **Kiểm Thử**: Bổ sung [`StartMockExamCommandHandlerTests.cs`](../V-Eval-Practice_Service.Tests/Features/MockExams/StartMockExamCommandHandlerTests.cs) và [`GetMockExamDetailQueryHandlerTests.cs`](../V-Eval-Practice_Service.Tests/Features/MockExams/GetMockExamDetailQueryHandlerTests.cs); `dotnet test --no-restore` đạt **50/50 Passed**; `V-Eval-Practice_Service.API` build **0 lỗi, 0 cảnh báo**.
 
 ---
 

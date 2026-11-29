@@ -20,7 +20,9 @@ public record MockExamAnswerDetailDto(
     string? Content = null,
     IReadOnlyList<string>? Options = null,
     string? Explanation = null,
-    string? SkillName = null
+    string? SkillName = null,
+    string? PassageTitle = null,
+    string? PassageContent = null
 );
 
 public record GetMockExamDetailResponseDto(
