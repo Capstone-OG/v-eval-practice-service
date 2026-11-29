@@ -19,7 +19,9 @@ public record MockExamQuestionDto(
     IReadOnlyList<MockExamQuestionOptionDto> Options,
     int DifficultyLevel,
     Guid SkillId,
-    string SkillName
+    string SkillName,
+    string PassageTitle = "",
+    string PassageContent = ""
 );
 
 public record StartMockExamResponseDto(

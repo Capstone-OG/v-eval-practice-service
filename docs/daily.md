@@ -1,5 +1,15 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - PRACTICE SERVICE
 
+## [29/11/2026] - Sửa Lỗi Fallback 10 Câu Mô Phỏng & Bổ Sung Ngữ Liệu `Passage` Cho Phòng Thi Thử V-ACT 120 Câu (`StartMockExamCommandHandler`, `StartMockExamDtos`)
+
+- **Nạp Đầy Đủ Đề Thi Thật 120 Câu Qua gRPC ReadOnly & Bỏ Fallback 10 Câu Giả ([`StartMockExamCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/Commands/StartMockExam/StartMockExamCommandHandler.cs), [`StartMockExamDtos.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/DTOs/StartMockExamDtos.cs))**:
+  - Chuyển sang gọi `GetMilestoneQuizReadOnlyAsync(Guid.Empty, request.ExamId, 120)` để tránh sinh nhầm đề `TOPICAL_PRACTICE`, đồng thời mở rộng `MockExamQuestionDto` bổ sung `PassageTitle` và `PassageContent` để Web Client hiển thị ngữ liệu đọc hiểu V-ACT.
+  - Xóa bỏ cơ chế `GenerateFallbackMockQuestions` (hardcode 10 câu `[Câu hỏi mô phỏng 1..10]`); trả lỗi tường minh (`MockExam.ContentServiceUnavailable` / `MockExam.QuestionsNotFound`) nếu gRPC lỗi hoặc đề không có câu hỏi.
+  - Tự động chữa lành `existingActive.TotalQuestions` khi khôi phục phiên `IN_PROGRESS` cũ từng bị lưu nhầm `10` câu sang đúng `questions.Count` thực tế (`120`/`119`/`116`).
+- **Kiểm Thử**: Bổ sung [`StartMockExamCommandHandlerTests.cs`](../V-Eval-Practice_Service.Tests/Features/MockExams/StartMockExamCommandHandlerTests.cs); `dotnet test --no-restore` đạt **49/49 Passed**; `V-Eval-Practice_Service.API` build **0 lỗi, 0 cảnh báo**.
+
+---
+
 ## [29/11/2026] - Đồng Bộ Tiêu Đề Nhóm Vi Mô Cũ, Bỏ Nhồi Điểm Giả Heatmap (`0.10`) & Chặn Chéo Môn Theo Dữ Liệu Thực (`MicroGroupDomainHelper`, `ClassHeatmapAggregatorService`, `GetClassHeatmapQueryHandler`)
 
 - **Chuẩn Hóa Đọc & Lọc Nhóm Vi Mô ([`MicroGroupDomainHelper.cs`](../V-Eval-Practice_Service.Application/Common/Graph/MicroGroupDomainHelper.cs))**:
