@@ -4,13 +4,19 @@ using System.Collections.Generic;
 namespace V_Eval_Practice_Service.Application.Features.Classes.DTOs;
 
 public record AutoPartitionMicroGroupsRequestDto(
-    int? PreferredGroupSize = 4
+    int? PreferredGroupSize = 4,
+    string? DomainCode = null,
+    Guid? FocusSkillId = null,
+    string? FocusSkillName = null,
+    List<Guid>? TargetStudentIds = null
 );
 
 public record ClassGroupMemberDto(
     Guid GroupMemberId,
     Guid StudentId,
-    DateTime JoinedAt
+    DateTime JoinedAt,
+    string? Name = null,
+    double? Mastery = null
 );
 
 public record ClassMicroGroupDto(
@@ -25,7 +31,8 @@ public record ClassMicroGroupDto(
     DateTime? WorksheetAssignedAt,
     DateTime CreatedAt,
     int MemberCount,
-    List<ClassGroupMemberDto> Members
+    List<ClassGroupMemberDto> Members,
+    List<string>? CommonWeakSkillNames = null
 );
 
 public record AutoPartitionMicroGroupsResponseDto(

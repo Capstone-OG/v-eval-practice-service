@@ -1,5 +1,61 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - PRACTICE SERVICE
 
+## [29/11/2026] - Sửa Lỗi Fallback 10 Câu Mô Phỏng & Bổ Sung Ngữ Liệu `Passage` Cho Phòng Thi Thử V-ACT 120 Câu (`StartMockExamCommandHandler`, `StartMockExamDtos`)
+
+- **Nạp Đầy Đủ Đề Thi Thật 120 Câu Qua gRPC ReadOnly & Bỏ Fallback 10 Câu Giả ([`StartMockExamCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/Commands/StartMockExam/StartMockExamCommandHandler.cs), [`StartMockExamDtos.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/DTOs/StartMockExamDtos.cs))**:
+  - Chuyển sang gọi `GetMilestoneQuizReadOnlyAsync(Guid.Empty, request.ExamId, 120)` để tránh sinh nhầm đề `TOPICAL_PRACTICE`, đồng thời mở rộng `MockExamQuestionDto` bổ sung `PassageTitle` và `PassageContent` để Web Client hiển thị ngữ liệu đọc hiểu V-ACT.
+  - Xóa bỏ cơ chế `GenerateFallbackMockQuestions` (hardcode 10 câu `[Câu hỏi mô phỏng 1..10]`); trả lỗi tường minh (`MockExam.ContentServiceUnavailable` / `MockExam.QuestionsNotFound`) nếu gRPC lỗi hoặc đề không có câu hỏi.
+  - Tự động chữa lành `existingActive.TotalQuestions` khi khôi phục phiên `IN_PROGRESS` cũ từng bị lưu nhầm `10` câu sang đúng `questions.Count` thực tế (`120`/`119`/`116`).
+- **Khử Trùng Lặp Đáp Án & Bổ Sung `Passage` Khi Xem Lại Chi Tiết Bài Thi Thử ([`GetMockExamDetailQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/Queries/GetMockExamDetail/GetMockExamDetailQueryHandler.cs), [`GetMockExamDetailDtos.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/DTOs/GetMockExamDetailDtos.cs))**:
+  - Thêm `DeduplicateAnswers` lọc trùng `SubmissionAnswers` theo `QuestionId` (ưu tiên bản ghi có `SelectedOption`), tránh trả về số câu nhân đôi (`232` thay vì `116`) trong lịch sử bài thi.
+  - Mở rộng `MockExamAnswerDetailDto` truyền kèm `PassageTitle` và `PassageContent` để học sinh xem lại ngữ liệu đọc hiểu trong lịch sử.
+- **Kiểm Thử**: Bổ sung [`StartMockExamCommandHandlerTests.cs`](../V-Eval-Practice_Service.Tests/Features/MockExams/StartMockExamCommandHandlerTests.cs) và [`GetMockExamDetailQueryHandlerTests.cs`](../V-Eval-Practice_Service.Tests/Features/MockExams/GetMockExamDetailQueryHandlerTests.cs); `dotnet test --no-restore` đạt **50/50 Passed**; `V-Eval-Practice_Service.API` build **0 lỗi, 0 cảnh báo**.
+
+---
+
+## [29/11/2026] - Đồng Bộ Tiêu Đề Nhóm Vi Mô Cũ, Bỏ Nhồi Điểm Giả Heatmap (`0.10`) & Chặn Chéo Môn Theo Dữ Liệu Thực (`MicroGroupDomainHelper`, `ClassHeatmapAggregatorService`, `GetClassHeatmapQueryHandler`)
+
+- **Chuẩn Hóa Đọc & Lọc Nhóm Vi Mô ([`MicroGroupDomainHelper.cs`](../V-Eval-Practice_Service.Application/Common/Graph/MicroGroupDomainHelper.cs))**:
+  - Loại bỏ từ khóa con `"hóa"` dễ gây nhận nhầm `"tối ưu hóa"` sang Hóa học (`DOM_NAT_SCI`), bỏ qua chuỗi `"GENERAL"`/`"ALL"`/`"Tổng hợp"`, đồng thời ưu tiên suy miền từ `SubjectName` trước `DomainCode` trong `TryLoadSkillMapsAsync`.
+  - Cập nhật `BuildGroupDtos` tự động dựng lại `FocusArea`, `GroupName` và `RecommendedWorksheetTitle` từ danh sách chuyên đề hợp lệ thuộc đúng môn khi bản ghi nhóm lưu trong DB có kỹ năng khác miền hoặc tiêu đề bị lệch, áp dụng đồng nhất cho mọi lớp và tài khoản giảng viên.
+- **Chuẩn Hóa Tổng Hợp & Truy Vấn Ma Trận Nhiệt ([`ClassHeatmapAggregatorService.cs`](../V-Eval-Practice_Service.Infrastructure/Services/ClassHeatmapAggregatorService.cs), [`GetClassHeatmapQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Classes/Queries/GetClassHeatmap/GetClassHeatmapQueryHandler.cs), [`ClassHeatmapRepository.cs`](../V-Eval-Practice_Service.Infrastructure/Persistence/Repositories/ClassHeatmapRepository.cs))**:
+  - Bỏ cơ chế tự điền điểm giả `0.1000` cho học sinh chưa có dữ liệu ở chuyên đề; tính `AveragePlt`, `StrugglingRate` và `StdDevPlt` trên tập học sinh thực sự đã có dữ liệu (kết hợp bổ sung từ `LearningProfiles`).
+  - Đối chiếu miền chuẩn từ `ContentGrpcClient.GetSkillsTreeAsync` khi lọc cột/ô Heatmap (`ResolveCanonicalDomain`), cập nhật `SkillName` & `DomainCode` trong `ClassHeatmapRepository`, và nâng tiền tố cache `heatmap:v2:...`.
+- **Kiểm Thử**: Bổ sung unit test trong [`MicroGroupDomainScopingTests.cs`](../V-Eval-Practice_Service.Tests/Features/Classes/MicroGroupDomainScopingTests.cs); `dotnet test --no-restore` đạt **35/35 Passed (100%)**.
+
+## [29/11/2026] - Triển Khai Phân Hệ Theo Dõi Kết Quả Thi Thật & Đánh Giá Hiệu Quả Đào Tạo (`v_eval_outcome` — OS-01, BR-A -> BR-F)
+
+- **Mô Hình 2 Bảng Lõi CSDL `v_eval_outcome` ([`RealExamResult.cs`](../V-Eval-Practice_Service.Domain/Entities/RealExamResult.cs), [`CohortOutcomeSummary.cs`](../V-Eval-Practice_Service.Domain/Entities/CohortOutcomeSummary.cs), [`PracticeDbContext.cs`](../V-Eval-Practice_Service.Infrastructure/Persistence/PracticeDbContext.cs), [`Program.cs`](../V-Eval-Practice_Service.API/Program.cs))**:
+  - Tinh gọn schema `v_eval_outcome` thành 2 bảng lõi chuẩn OS-01: `RealExamResults` (lưu điểm thi ĐGNL chính thức tự khai gắn tự động 2 bản chụp bất biến `BASELINE` & `COURSE_END`) và `CohortOutcomeSummaries` (bảng tổng hợp chỉ số theo khóa học và cơ sở).
+  - Bổ sung khởi tạo DDL an toàn (`CREATE SCHEMA / TABLE IF NOT EXISTS`, `ALTER TABLE ADD COLUMN IF NOT EXISTS`) khi khởi động dịch vụ.
+- **Động Cơ Kiểm Tra Nghiệp Vụ & Tính Chỉ Số ([`OutcomeAnalyticsCalculator.cs`](../V-Eval-Practice_Service.Application/Features/Outcomes/Services/OutcomeAnalyticsCalculator.cs), [`OutcomeTrackingService.cs`](../V-Eval-Practice_Service.Infrastructure/Services/OutcomeTrackingService.cs))**:
+  - **OS-01 & BR-A/BR-B**: Chặn tuyệt đối các trường kết quả trúng tuyển đại học/ngành và chặn mạo danh sửa bản chụp `BASELINE` / `COURSE_END`.
+  - **Luồng ngoại lệ 1–4**: Xử lý học sinh chưa có điểm đầu vào (`ScoreGain = null`), học sinh thi trước ngày bế giảng khóa (`IsEligibleForForecastEval = false`), từ chối nộp trùng đợt thi (`409 Conflict` kèm hướng dẫn sửa bản đã nộp), và kiểm tra điểm `0..1200` + ngày thi không ở tương lai.
+  - **BR-C, BR-E & BR-F**: Luôn gắn nhãn tự khai (`IsSelfReported = true`), ẩn toàn bộ thống kê tổng hợp khi nhóm có `< 5` học sinh (`k-anonymity`), và trả kèm cỡ mẫu `n` cùng số bản ghi bị loại trừ cho từng chỉ số.
+- **Bộ API RESTful Phân Quyền RBAC ([`OutcomesController.cs`](../V-Eval-Practice_Service.API/Controllers/OutcomesController.cs))**:
+  - Cung cấp `POST /api/v1/outcome/my-real-exam`, `PUT /api/v1/outcome/my-real-exam/{examResultId}`, `GET /api/v1/outcome/my-outcome` (Student), `GET /api/v1/outcome/campus-report` (Academic Manager khóa theo `campusId`), và `GET /api/v1/outcome/system-report` (Academic Director).
+- **Kiểm Thử**: `dotnet build` đạt **0 lỗi, 0 cảnh báo**; `dotnet test` đạt **31/31 Passed**.
+
+## [28/11/2026] - Lọc Nhóm Học Tập Vi Mô & Ma Trận Nhiệt Đúng Môn/Miền Phụ Trách Của Giáo Viên (`AutoPartitionMicroGroups`, `GetClassMicroGroups`, `GetClassHeatmap`)
+
+- **Chuẩn Hóa & Tách Miền Chuyên Môn (`MicroGroupDomainHelper.cs`, `ClassMicroClusterer.cs`)**:
+  - Tạo [MicroGroupDomainHelper.cs](../V-Eval-Practice_Service.Application/Common/Graph/MicroGroupDomainHelper.cs) chuẩn hóa 4 mã miền (`DOM_LANG`, `DOM_MATH`, `DOM_NAT_SCI`, `DOM_SOC_SCI`), tự động xác định miền hiệu dụng theo thứ tự: tham số `DomainCode` -> miền của `FocusSkillId` -> `Class.DomainCode` -> chuyên môn `Specialty` của giảng viên (qua Identity gRPC) -> tên lớp.
+  - Cập nhật [ClassMicroClusterer.cs](../V-Eval-Practice_Service.Application/Common/Graph/ClassMicroClusterer.cs) nhận `targetDomainCode`, `focusSkillId`, `focusSkillName` để không gợi ý chéo môn (ví dụ lớp Sử dụng Ngôn ngữ sẽ không bị gom nhầm chuyên đề Toán/Lý/Sử) và hỗ trợ nhóm bồi dưỡng mục tiêu quy mô nhỏ (1–5 em).
+- **Lọc Hồ Sơ Kỹ Năng, Kiểm Tra Quyền Teacher & Tham Số Focus (`ClassesController.cs`, `AutoPartitionMicroGroupsCommandHandler.cs`, `GetClassMicroGroupsQueryHandler.cs`, `GetClassHeatmapQueryHandler.cs`)**:
+  - Mở rộng `AutoPartitionMicroGroupsRequestDto` và `AutoPartitionMicroGroupsCommand` tiếp nhận `DomainCode`, `FocusSkillId`, `FocusSkillName`, `TargetStudentIds` và thông tin `RequestingTeacherId` từ JWT claims.
+  - Kiểm tra quyền phụ trách `targetClass.TeacherId == RequestingTeacherId` đối với tài khoản chỉ có role `TEACHER`; lọc chặt `LearningProfiles`, vector đặc trưng K-Means, danh sách điểm yếu và `Mastery` trung bình theo đúng miền môn học của lớp/giáo viên.
+  - Tự động lọc `GetClassHeatmapQueryHandler` theo `DomainCode` cho các lớp chuyên đề (`ClassType == 1`) và tách khóa cache theo `effectiveDomainCode`.
+- **Kiểm Thử**: Thêm [MicroGroupDomainScopingTests.cs](../V-Eval-Practice_Service.Tests/Features/Classes/MicroGroupDomainScopingTests.cs); `dotnet test --no-restore` đạt **31/31 Passed**; build `V-Eval-Practice_Service.API` đạt **0 lỗi, 0 cảnh báo**.
+
+## [26/11/2026] - Phân Giải Họ Tên Thí Sinh & Thời Gian Nộp Cho Danh Sách Kiểm Tra Bài Thi Bất Thường (`GetFlaggedSubmissions`, `GetMockExamDetail`)
+
+- **Tra Cứu Họ Tên Thí Sinh Qua Identity gRPC ([`FlaggedMockExamDto.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/DTOs/FlaggedMockExamDto.cs), [`GetFlaggedSubmissionsQuery.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/Queries/GetFlaggedSubmissions/GetFlaggedSubmissionsQuery.cs))**:
+  - Mở rộng `FlaggedMockExamDto` bổ sung `StudentName` và `SubmittedAt` (giá trị mặc định tương thích ngược).
+  - Tiêm `IIdentityGrpcClient` vào `GetFlaggedSubmissionsQueryHandler` để truy vấn hàng loạt họ tên thí sinh qua `GetStudentNamesAsync` (không N+1) và chuẩn hóa `SubmittedAt` theo trạng thái bài thi.
+- **Bổ Sung `StudentName` Cho Chi Tiết Bài Thi Thử ([`GetMockExamDetailDtos.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/DTOs/GetMockExamDetailDtos.cs), [`GetMockExamDetailQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/Queries/GetMockExamDetail/GetMockExamDetailQueryHandler.cs))**:
+  - Mở rộng `GetMockExamDetailResponseDto` với `StudentName` và gọi `IIdentityGrpcClient.GetStudentNamesAsync` trong `GetMockExamDetailQueryHandler`.
+- **Kiểm Thử**: `dotnet build V-Eval-Practice_Service.API.csproj` đạt **0 lỗi, 0 cảnh báo**; `dotnet test --no-restore` đạt **20/20 Passed**.
+
 ## [26/11/2026] - Hỗ Trợ Đóng Học Phí Theo 2 Đợt (`TermId`) & Dọn Sạch Dữ Liệu Seed Hardcode Trong `Program.cs`
 
 - **Hỗ Trợ Lưu `TermId` Khi Tạo Link Thanh Toán PayOS ([`PaymentsController.cs`](../V-Eval-Practice_Service.API/Controllers/PaymentsController.cs), [`CreatePaymentLinkCommand.cs`](../V-Eval-Practice_Service.Application/Features/Payments/Commands/CreatePaymentLink/CreatePaymentLinkCommand.cs), [`CreatePaymentLinkCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/Payments/Commands/CreatePaymentLink/CreatePaymentLinkCommandHandler.cs))**:
@@ -16,6 +72,16 @@
   - Bổ sung `IMemoryCache` + `SemaphoreSlim` cho `GetSkillsTreeAsync` (TTL 30 phút) và `GetExamAnswerKeysAsync` (TTL 15 phút), loại bỏ hàng chục nghìn lượt gọi gRPC thừa từ các handler lộ trình, lịch học, sổ tay lỗi sai và dự báo điểm.
 - **Chiếu DTO Tóm Tắt Cho `ExamSubmissions` ([`IExamSubmissionRepository.cs`](../V-Eval-Practice_Service.Application/Common/Interfaces/Repositories/IExamSubmissionRepository.cs), [`ExamSubmissionRepository.cs`](../V-Eval-Practice_Service.Infrastructure/Persistence/Repositories/ExamSubmissionRepository.cs), [`GetStudentDashboardQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Analytics/Queries/GetStudentDashboard/GetStudentDashboardQueryHandler.cs))**:
   - Thêm `GetSummariesByStudentIdAsync` dùng `.AsNoTracking().Select(...)` loại bỏ `SubmissionAnswers` và `AiCommentary` trên luồng tải Dashboard học sinh; bổ sung `.AsNoTracking().AsSplitQuery()` trong [`LearningRoadmapRepository.cs`](../V-Eval-Practice_Service.Infrastructure/Persistence/Repositories/LearningRoadmapRepository.cs).
+
+## [23/11/2026] - Phân Giải Danh Tính Họ Tên Học Sinh & Tên Kỹ Năng Thực Tế Cho Phân Nhóm Học Tập Vi Mô
+
+- **Làm Giàu Dữ Liệu Thực Tế Cho Nhóm Bàn Học Vi Mô ([`AutoPartitionMicroGroupsCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/Classes/Commands/AutoPartitionMicroGroups/AutoPartitionMicroGroupsCommandHandler.cs), [`GetClassMicroGroupsQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Classes/Queries/GetClassMicroGroups/GetClassMicroGroupsQueryHandler.cs), [`ClassMicroGroupDtos.cs`](../V-Eval-Practice_Service.Application/Features/Classes/DTOs/ClassMicroGroupDtos.cs))**:
+  - Mở rộng DTO `ClassGroupMemberDto` bổ sung `Name` và `Mastery` phân giải trực tiếp từ Identity Service gRPC (`_identityGrpcClient.GetStudentNamesAsync`) và `LearningProfiles`.
+  - Mở rộng DTO `ClassMicroGroupDto` bổ sung `CommonWeakSkillNames` ánh xạ từ cây kỹ năng Content Service gRPC (`_contentGrpcClient.GetSkillsTreeAsync`), cung cấp sẵn danh sách tên chuyên đề tiếng Việt chuẩn cho client thay vì chỉ có danh sách GUID thô.
+  - Cập nhật `AutoPartitionMicroGroupsCommandHandler` và `GetClassMicroGroupsQueryHandler` tiêm phụ thuộc `IIdentityGrpcClient`, `IContentGrpcClient`, `ILearningProfileRepository` để tự động làm giàu dữ liệu thực tế cho từng nhóm vi mô (3–5 học sinh/bàn).
+  - Tối ưu hóa hiệu năng truy vấn: gom nhóm toàn bộ `StudentId` trong các nhóm bàn học để truy vấn phân giải họ tên một lần qua gRPC, loại bỏ hiện tượng N+1.
+- **Kiểm Thử & Nghiệm Thu**:
+  - `dotnet build`: Hoàn thành 100%, 0 lỗi, 0 cảnh báo cho `V-Eval-Practice_Service.Application.csproj` và `V-Eval-Practice_Service.Infrastructure.csproj`.
 
 ## [23/11/2026] - Cố Định Thứ Tự Chặng Tuần Tự (`StepOrder`) & Luồng Phê Duyệt Lộ Trình 2 Cấp
 
@@ -1545,3 +1611,16 @@
 ### [24/11/2026 - Cập nhật chiều] Lưu trạng thái Pha Preview vào DB & Auto-Migration Startup
 - Bổ sung cột `preview_submission_json` vào `StageProgress.cs`, `PracticeDbContext.cs`, `Program.cs`, `SubmitPreviewCommandHandler.cs`, `StartStageDtos.cs` và `StartStageCommandHandler.cs`.
 - Bổ sung auto `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` trong `Program.cs` cho cả cột phê duyệt lộ trình và cột Preview.
+
+## [29/11/2026] Outcome Tracking - demo data & UI polish
+- Seeded 19 RealExamResults (CS1 + CS2) and 4 CohortOutcomeSummaries rows from real snapshots.
+- Redesigned Outcome pages (student card, modal, manager/director report); removed internal rule codes and disclaimer box.
+- Fixed course display name prefix, campus name mapping, sidebar Manager/Director counts, Director navbar term pill.
+- Verified: 31/31 xUnit, 120/120 frontend tests, clean builds.
+
+
+## [29/11/2026] Outcome Student-Level Drill-Down & Proof Verification
+- Added enriched `StudentResults` list and `PATCH /api/v1/outcome/real-exams/{id}/verify` endpoint in Practice Service.
+- Added searchable/filterable student outcome breakdown table, interactive course drill-down, and Student Outcome Detail Modal in `PostExamOutcomeReportPanel.jsx`.
+- Verified 31/31 xUnit tests and 121/121 frontend unit tests with 0 build warnings/errors.
+

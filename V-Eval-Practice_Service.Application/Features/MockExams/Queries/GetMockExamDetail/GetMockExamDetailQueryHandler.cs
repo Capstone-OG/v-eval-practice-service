@@ -15,15 +15,18 @@ public class GetMockExamDetailQueryHandler : IRequestHandler<GetMockExamDetailQu
 {
     private readonly IMockExamRepository _mockExamRepository;
     private readonly IContentGrpcClient _contentGrpcClient;
+    private readonly IIdentityGrpcClient _identityGrpcClient;
     private readonly ILogger<GetMockExamDetailQueryHandler> _logger;
 
     public GetMockExamDetailQueryHandler(
         IMockExamRepository mockExamRepository,
         IContentGrpcClient contentGrpcClient,
+        IIdentityGrpcClient identityGrpcClient,
         ILogger<GetMockExamDetailQueryHandler> logger)
     {
         _mockExamRepository = mockExamRepository;
         _contentGrpcClient = contentGrpcClient;
+        _identityGrpcClient = identityGrpcClient;
         _logger = logger;
     }
 
@@ -63,7 +66,9 @@ public class GetMockExamDetailQueryHandler : IRequestHandler<GetMockExamDetailQu
             }
         }
 
-        var answerDtos = (submission.Answers ?? Enumerable.Empty<Domain.Entities.SubmissionAnswer>())
+        var deduplicatedAnswers = DeduplicateAnswers(submission.Answers);
+
+        var answerDtos = deduplicatedAnswers
             .Select((a, idx) =>
             {
                 ExamQuestionKeyDto? keyInfo = null;
@@ -78,11 +83,30 @@ public class GetMockExamDetailQueryHandler : IRequestHandler<GetMockExamDetailQu
                     Content: keyInfo?.Content,
                     Options: keyInfo?.Options,
                     Explanation: keyInfo?.Explanation,
-                    SkillName: keyInfo?.SkillName
+                    SkillName: keyInfo?.SkillName,
+                    PassageTitle: keyInfo?.PassageTitle,
+                    PassageContent: keyInfo?.PassageContent
                 );
             })
             .OrderBy(a => a.QuestionOrder)
             .ToList();
+
+        string studentName = string.Empty;
+        if (submission.StudentId != Guid.Empty)
+        {
+            try
+            {
+                var names = await _identityGrpcClient.GetStudentNamesAsync(new[] { submission.StudentId }, cancellationToken);
+                if (names.TryGetValue(submission.StudentId, out var resolved) && !string.IsNullOrWhiteSpace(resolved))
+                {
+                    studentName = resolved;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Không thể tra cứu họ tên thí sinh {StudentId} từ Identity Service.", submission.StudentId);
+            }
+        }
 
         var response = new GetMockExamDetailResponseDto(
             submission.SubmissionId,
@@ -101,9 +125,28 @@ public class GetMockExamDetailQueryHandler : IRequestHandler<GetMockExamDetailQu
             submission.MentorVerdict,
             submission.MentorNotes,
             snapshotDtos,
-            answerDtos
+            answerDtos,
+            studentName
         );
 
         return Result<GetMockExamDetailResponseDto>.Success(response);
+    }
+
+    public static System.Collections.Generic.List<Domain.Entities.SubmissionAnswer> DeduplicateAnswers(
+        System.Collections.Generic.IEnumerable<Domain.Entities.SubmissionAnswer>? answers)
+    {
+        if (answers == null)
+        {
+            return new System.Collections.Generic.List<Domain.Entities.SubmissionAnswer>();
+        }
+
+        return answers
+            .GroupBy(a => a.QuestionId)
+            .Select(g => g
+                .OrderByDescending(a => !string.IsNullOrWhiteSpace(a.SelectedOption))
+                .ThenByDescending(a => a.IsCorrect)
+                .ThenByDescending(a => a.TimeSpentSeconds)
+                .First())
+            .ToList();
     }
 }

@@ -620,6 +620,97 @@ using (var scope = app.Services.CreateScope())
 
             CREATE INDEX IF NOT EXISTS idx_session_attendances_student
                 ON v_eval_practice.""SessionAttendances"" (student_id, status);
+
+            -- =================================================================
+            -- MODULE POST-EXAM OUTCOME TRACKING (v_eval_outcome - 2 CORE TABLES)
+            -- Tuân thủ OS-01, BR-A -> BR-F
+            -- =================================================================
+            CREATE SCHEMA IF NOT EXISTS v_eval_outcome;
+
+            CREATE TABLE IF NOT EXISTS v_eval_outcome.""RealExamResults"" (
+                exam_result_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                student_id UUID NOT NULL,
+                registration_id UUID,
+                course_id UUID,
+                campus_id UUID,
+                exam_year INT NOT NULL,
+                exam_phase VARCHAR(30) NOT NULL DEFAULT 'PHASE_1',
+                exam_date DATE NOT NULL,
+                target_score INT,
+                baseline_score INT,
+                course_end_score INT,
+                course_end_score_min INT,
+                course_end_score_max INT,
+                official_score INT NOT NULL,
+                score_gain INT,
+                is_goal_met BOOLEAN,
+                is_eligible_for_forecast_eval BOOLEAN NOT NULL DEFAULT TRUE,
+                is_within_forecast_range BOOLEAN,
+                is_self_reported BOOLEAN NOT NULL DEFAULT TRUE,
+                is_verified BOOLEAN NOT NULL DEFAULT FALSE,
+                proof_image_url TEXT,
+                course_rating SMALLINT,
+                course_feedback TEXT,
+                recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                recorded_by UUID
+            );
+
+            ALTER TABLE v_eval_outcome.""RealExamResults"" ADD COLUMN IF NOT EXISTS registration_id UUID;
+            ALTER TABLE v_eval_outcome.""RealExamResults"" ADD COLUMN IF NOT EXISTS course_id UUID;
+            ALTER TABLE v_eval_outcome.""RealExamResults"" ADD COLUMN IF NOT EXISTS campus_id UUID;
+            ALTER TABLE v_eval_outcome.""RealExamResults"" ADD COLUMN IF NOT EXISTS exam_phase VARCHAR(30) NOT NULL DEFAULT 'PHASE_1';
+            ALTER TABLE v_eval_outcome.""RealExamResults"" ADD COLUMN IF NOT EXISTS target_score INT;
+            ALTER TABLE v_eval_outcome.""RealExamResults"" ADD COLUMN IF NOT EXISTS baseline_score INT;
+            ALTER TABLE v_eval_outcome.""RealExamResults"" ADD COLUMN IF NOT EXISTS course_end_score INT;
+            ALTER TABLE v_eval_outcome.""RealExamResults"" ADD COLUMN IF NOT EXISTS course_end_score_min INT;
+            ALTER TABLE v_eval_outcome.""RealExamResults"" ADD COLUMN IF NOT EXISTS course_end_score_max INT;
+            ALTER TABLE v_eval_outcome.""RealExamResults"" ADD COLUMN IF NOT EXISTS score_gain INT;
+            ALTER TABLE v_eval_outcome.""RealExamResults"" ADD COLUMN IF NOT EXISTS is_goal_met BOOLEAN;
+            ALTER TABLE v_eval_outcome.""RealExamResults"" ADD COLUMN IF NOT EXISTS is_eligible_for_forecast_eval BOOLEAN NOT NULL DEFAULT TRUE;
+            ALTER TABLE v_eval_outcome.""RealExamResults"" ADD COLUMN IF NOT EXISTS is_within_forecast_range BOOLEAN;
+            ALTER TABLE v_eval_outcome.""RealExamResults"" ADD COLUMN IF NOT EXISTS is_self_reported BOOLEAN NOT NULL DEFAULT TRUE;
+            ALTER TABLE v_eval_outcome.""RealExamResults"" ADD COLUMN IF NOT EXISTS is_verified BOOLEAN NOT NULL DEFAULT FALSE;
+            ALTER TABLE v_eval_outcome.""RealExamResults"" ADD COLUMN IF NOT EXISTS proof_image_url TEXT;
+            ALTER TABLE v_eval_outcome.""RealExamResults"" ADD COLUMN IF NOT EXISTS course_rating SMALLINT;
+            ALTER TABLE v_eval_outcome.""RealExamResults"" ADD COLUMN IF NOT EXISTS course_feedback TEXT;
+            ALTER TABLE v_eval_outcome.""RealExamResults"" ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_realexamresults_student_year_phase
+                ON v_eval_outcome.""RealExamResults"" (student_id, exam_year, exam_phase);
+            CREATE INDEX IF NOT EXISTS idx_realexamresults_student_id
+                ON v_eval_outcome.""RealExamResults"" (student_id);
+            CREATE INDEX IF NOT EXISTS idx_realexamresults_campus_course
+                ON v_eval_outcome.""RealExamResults"" (campus_id, course_id);
+
+            CREATE TABLE IF NOT EXISTS v_eval_outcome.""CohortOutcomeSummaries"" (
+                summary_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                course_id UUID,
+                campus_id UUID NOT NULL,
+                cohort_year INT NOT NULL,
+                sample_size INT NOT NULL DEFAULT 0,
+                excluded_count INT NOT NULL DEFAULT 0,
+                is_k_anonymous BOOLEAN NOT NULL DEFAULT FALSE,
+                avg_baseline_score NUMERIC(6,2),
+                avg_official_score NUMERIC(6,2),
+                avg_score_gain NUMERIC(6,2),
+                goal_achievement_rate NUMERIC(5,2),
+                mean_forecast_error NUMERIC(6,2),
+                mean_absolute_error NUMERIC(6,2),
+                sem_accuracy_rate NUMERIC(5,2),
+                calculated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            );
+
+            ALTER TABLE v_eval_outcome.""CohortOutcomeSummaries"" ADD COLUMN IF NOT EXISTS campus_id UUID;
+            ALTER TABLE v_eval_outcome.""CohortOutcomeSummaries"" ADD COLUMN IF NOT EXISTS sample_size INT NOT NULL DEFAULT 0;
+            ALTER TABLE v_eval_outcome.""CohortOutcomeSummaries"" ADD COLUMN IF NOT EXISTS excluded_count INT NOT NULL DEFAULT 0;
+            ALTER TABLE v_eval_outcome.""CohortOutcomeSummaries"" ADD COLUMN IF NOT EXISTS is_k_anonymous BOOLEAN NOT NULL DEFAULT FALSE;
+            ALTER TABLE v_eval_outcome.""CohortOutcomeSummaries"" ADD COLUMN IF NOT EXISTS avg_baseline_score NUMERIC(6,2);
+            ALTER TABLE v_eval_outcome.""CohortOutcomeSummaries"" ADD COLUMN IF NOT EXISTS avg_official_score NUMERIC(6,2);
+            ALTER TABLE v_eval_outcome.""CohortOutcomeSummaries"" ADD COLUMN IF NOT EXISTS goal_achievement_rate NUMERIC(5,2);
+            ALTER TABLE v_eval_outcome.""CohortOutcomeSummaries"" ADD COLUMN IF NOT EXISTS mean_forecast_error NUMERIC(6,2);
+            ALTER TABLE v_eval_outcome.""CohortOutcomeSummaries"" ADD COLUMN IF NOT EXISTS mean_absolute_error NUMERIC(6,2);
+            ALTER TABLE v_eval_outcome.""CohortOutcomeSummaries"" ADD COLUMN IF NOT EXISTS sem_accuracy_rate NUMERIC(5,2);
         ");
         logger.LogInformation("Đã xác thực và khởi tạo thành công CSDL schema practice trên Supabase.");
     }

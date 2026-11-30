@@ -44,6 +44,10 @@ public class PracticeDbContext : DbContext
     public DbSet<ClassSession> ClassSessions => Set<ClassSession>();
     public DbSet<SessionAttendance> SessionAttendances => Set<SessionAttendance>();
 
+    // Post-Exam Outcome Tracking (v_eval_outcome - 2 Core Tables per OS-01)
+    public DbSet<RealExamResult> RealExamResults => Set<RealExamResult>();
+    public DbSet<CohortOutcomeSummary> CohortOutcomeSummaries => Set<CohortOutcomeSummary>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -786,6 +790,73 @@ public class PracticeDbContext : DbContext
             entity.Property(e => e.Signature).HasColumnName("signature");
             entity.Property(e => e.IpAddress).HasColumnName("ip_address").HasMaxLength(50);
             entity.Property(e => e.LoggedAt).HasColumnName("logged_at");
+        });
+
+        // ==========================================
+        // SCHEMA: v_eval_outcome (2 bảng lõi theo OS-01: RealExamResults & CohortOutcomeSummaries)
+        // ==========================================
+        modelBuilder.Entity<RealExamResult>(entity =>
+        {
+            entity.ToTable("RealExamResults", "v_eval_outcome");
+            entity.HasKey(e => e.ExamResultId);
+
+            entity.Property(e => e.ExamResultId).HasColumnName("exam_result_id");
+            entity.Property(e => e.StudentId).HasColumnName("student_id").IsRequired();
+            entity.Property(e => e.RegistrationId).HasColumnName("registration_id");
+            entity.Property(e => e.CourseId).HasColumnName("course_id");
+            entity.Property(e => e.CampusId).HasColumnName("campus_id");
+            entity.Property(e => e.ExamYear).HasColumnName("exam_year").IsRequired();
+            entity.Property(e => e.ExamPhase).HasColumnName("exam_phase").HasMaxLength(30).IsRequired();
+            entity.Property(e => e.ExamDate).HasColumnName("exam_date").IsRequired();
+            entity.Property(e => e.TargetScore).HasColumnName("target_score");
+            entity.Property(e => e.BaselineScore).HasColumnName("baseline_score");
+            entity.Property(e => e.CourseEndScore).HasColumnName("course_end_score");
+            entity.Property(e => e.CourseEndScoreMin).HasColumnName("course_end_score_min");
+            entity.Property(e => e.CourseEndScoreMax).HasColumnName("course_end_score_max");
+            entity.Property(e => e.OfficialScore).HasColumnName("official_score").IsRequired();
+            entity.Property(e => e.ScoreGain).HasColumnName("score_gain");
+            entity.Property(e => e.IsGoalMet).HasColumnName("is_goal_met");
+            entity.Property(e => e.IsEligibleForForecastEval).HasColumnName("is_eligible_for_forecast_eval").HasDefaultValue(true);
+            entity.Property(e => e.IsWithinForecastRange).HasColumnName("is_within_forecast_range");
+            entity.Property(e => e.IsSelfReported).HasColumnName("is_self_reported").HasDefaultValue(true);
+            entity.Property(e => e.IsVerified).HasColumnName("is_verified").HasDefaultValue(false);
+            entity.Property(e => e.ProofImageUrl).HasColumnName("proof_image_url");
+            entity.Property(e => e.CourseRating).HasColumnName("course_rating");
+            entity.Property(e => e.CourseFeedback).HasColumnName("course_feedback");
+            entity.Property(e => e.RecordedAt).HasColumnName("recorded_at");
+            entity.Property(e => e.UpdatedAt).HasColumnName("updated_at");
+            entity.Property(e => e.RecordedBy).HasColumnName("recorded_by");
+
+            entity.HasIndex(e => new { e.StudentId, e.ExamYear, e.ExamPhase })
+                  .IsUnique()
+                  .HasDatabaseName("uq_realexamresults_student_year_phase");
+            entity.HasIndex(e => e.StudentId).HasDatabaseName("idx_realexamresults_student_id");
+            entity.HasIndex(e => new { e.CampusId, e.CourseId }).HasDatabaseName("idx_realexamresults_campus_course");
+        });
+
+        modelBuilder.Entity<CohortOutcomeSummary>(entity =>
+        {
+            entity.ToTable("CohortOutcomeSummaries", "v_eval_outcome");
+            entity.HasKey(e => e.SummaryId);
+
+            entity.Property(e => e.SummaryId).HasColumnName("summary_id");
+            entity.Property(e => e.CourseId).HasColumnName("course_id");
+            entity.Property(e => e.CampusId).HasColumnName("campus_id").IsRequired();
+            entity.Property(e => e.CohortYear).HasColumnName("cohort_year").IsRequired();
+            entity.Property(e => e.SampleSize).HasColumnName("sample_size").IsRequired();
+            entity.Property(e => e.ExcludedCount).HasColumnName("excluded_count").IsRequired();
+            entity.Property(e => e.IsKAnonymous).HasColumnName("is_k_anonymous").IsRequired();
+            entity.Property(e => e.AvgBaselineScore).HasColumnName("avg_baseline_score").HasColumnType("numeric(6,2)");
+            entity.Property(e => e.AvgOfficialScore).HasColumnName("avg_official_score").HasColumnType("numeric(6,2)");
+            entity.Property(e => e.AvgScoreGain).HasColumnName("avg_score_gain").HasColumnType("numeric(6,2)");
+            entity.Property(e => e.GoalAchievementRate).HasColumnName("goal_achievement_rate").HasColumnType("numeric(5,2)");
+            entity.Property(e => e.MeanForecastError).HasColumnName("mean_forecast_error").HasColumnType("numeric(6,2)");
+            entity.Property(e => e.MeanAbsoluteError).HasColumnName("mean_absolute_error").HasColumnType("numeric(6,2)");
+            entity.Property(e => e.SemAccuracyRate).HasColumnName("sem_accuracy_rate").HasColumnType("numeric(5,2)");
+            entity.Property(e => e.CalculatedAt).HasColumnName("calculated_at");
+
+            entity.HasIndex(e => new { e.CampusId, e.CourseId, e.CohortYear })
+                  .HasDatabaseName("idx_cohortoutcomesummaries_campus_course");
         });
     }
 }

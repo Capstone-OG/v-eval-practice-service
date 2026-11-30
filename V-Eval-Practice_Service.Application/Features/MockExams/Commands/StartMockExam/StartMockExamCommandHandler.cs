@@ -40,14 +40,15 @@ public class StartMockExamCommandHandler : IRequestHandler<StartMockExamCommand,
         var existingActive = await _mockExamRepository.GetActiveSubmissionAsync(
             request.StudentId, request.ExamId, cancellationToken);
 
-        // 2. Nạp câu hỏi từ Content Service qua gRPC
+        // 2. Nạp đề thi thật từ Content Service qua gRPC (ReadOnly để không tự tạo đề topical phụ)
         var questions = new List<MockExamQuestionDto>();
         string examTitle = "Đề Thi Thử Đánh Giá Năng Lực Chuẩn Hóa";
         int durationMinutes = 150;
+        bool grpcFailed = false;
 
         try
         {
-            var quizResult = await _contentGrpcClient.GetMilestoneQuizAsync(
+            var quizResult = await _contentGrpcClient.GetMilestoneQuizReadOnlyAsync(
                 skillId: Guid.Empty,
                 examId: request.ExamId,
                 questionCount: 120,
@@ -65,27 +66,42 @@ public class StartMockExamCommandHandler : IRequestHandler<StartMockExamCommand,
                     Options: q.Options.Select(o => new MockExamQuestionOptionDto(o.OptionId, o.Content)).ToList(),
                     DifficultyLevel: q.DifficultyLevel,
                     SkillId: q.SkillId,
-                    SkillName: q.SkillName
+                    SkillName: q.SkillName,
+                    PassageTitle: q.PassageTitle ?? string.Empty,
+                    PassageContent: q.PassageContent ?? string.Empty
                 )).ToList();
             }
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Không thể kết nối gRPC Content Service để nạp đề thi {ExamId}. Kích hoạt chế độ fallback mẫu.", request.ExamId);
+            grpcFailed = true;
+            _logger.LogError(ex, "Không thể kết nối gRPC Content Service để nạp đề thi {ExamId}.", request.ExamId);
         }
 
-        // Cơ chế Fallback an toàn nếu chưa có ngân hàng đề thật từ Content Service
         if (questions.Count == 0)
         {
-            questions = GenerateFallbackMockQuestions(request.ExamId);
+            return Result<StartMockExamResponseDto>.Failure(
+                grpcFailed
+                    ? Error.Failure("MockExam.ContentServiceUnavailable",
+                        "Không thể kết nối dịch vụ ngân hàng đề thi để tải câu hỏi thật. Vui lòng thử lại sau.")
+                    : Error.NotFound("MockExam.QuestionsNotFound",
+                        $"Đề thi {request.ExamId} chưa có câu hỏi hợp lệ trong ngân hàng đề."));
         }
 
-        // Nếu đã có bài thi đang làm dở và chưa hết 150 phút -> Cho phép tiếp tục làm tiếp
+        // Nếu đã có bài thi đang làm dở và chưa hết thời gian -> Cho phép tiếp tục làm tiếp
         if (existingActive != null)
         {
             var elapsedMinutes = (DateTime.UtcNow - existingActive.StartedAt).TotalMinutes;
             if (elapsedMinutes < durationMinutes)
             {
+                // Tự động đồng bộ nếu phiên cũ trước đó từng bị lưu lệch số câu
+                if (existingActive.TotalQuestions != questions.Count)
+                {
+                    existingActive.TotalQuestions = questions.Count;
+                    await _mockExamRepository.UpdateAsync(existingActive, cancellationToken);
+                    await _mockExamRepository.SaveChangesAsync(cancellationToken);
+                }
+
                 _logger.LogInformation("Khôi phục phiên thi đang làm dở (SubmissionId: {SubmissionId}) cho học sinh {StudentId}",
                     existingActive.SubmissionId, request.StudentId);
 
@@ -95,7 +111,7 @@ public class StartMockExamCommandHandler : IRequestHandler<StartMockExamCommand,
                     StudentId: existingActive.StudentId,
                     ExamTitle: examTitle,
                     DurationMinutes: (int)Math.Max(1, durationMinutes - elapsedMinutes),
-                    TotalQuestions: existingActive.TotalQuestions > 0 ? existingActive.TotalQuestions : questions.Count,
+                    TotalQuestions: questions.Count,
                     StartedAt: existingActive.StartedAt,
                     Status: existingActive.Status,
                     Questions: questions
@@ -141,29 +157,5 @@ public class StartMockExamCommandHandler : IRequestHandler<StartMockExamCommand,
         );
 
         return Result<StartMockExamResponseDto>.Success(response);
-    }
-
-    private static List<MockExamQuestionDto> GenerateFallbackMockQuestions(Guid examId)
-    {
-        var list = new List<MockExamQuestionDto>();
-        for (int i = 1; i <= 10; i++)
-        {
-            list.Add(new MockExamQuestionDto(
-                QuestionId: Guid.NewGuid(),
-                QuestionOrder: i,
-                Content: $"[Câu hỏi mô phỏng {i}] Một hộp đựng 5 viên bi đỏ và 3 viên bi xanh. Lấy ngẫu nhiên 2 viên bi. Xác suất để lấy được ít nhất 1 viên bi đỏ là bao nhiêu?",
-                Options: new List<MockExamQuestionOptionDto>
-                {
-                    new("A", "13/14"),
-                    new("B", "25/28"),
-                    new("C", "15/28"),
-                    new("D", "3/28")
-                },
-                DifficultyLevel: i <= 3 ? 1 : (i <= 7 ? 2 : 3),
-                SkillId: Guid.Parse("6f3765db-943e-4810-bf74-d6a8bdc215da"),
-                SkillName: "Xác suất & Tư duy Toán học"
-            ));
-        }
-        return list;
     }
 }

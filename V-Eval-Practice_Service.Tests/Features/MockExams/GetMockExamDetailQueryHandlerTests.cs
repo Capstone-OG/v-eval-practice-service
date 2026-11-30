@@ -1,0 +1,78 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using V_Eval_Practice_Service.Application.Common.Interfaces;
+using V_Eval_Practice_Service.Application.Common.Interfaces.Repositories;
+using V_Eval_Practice_Service.Application.Features.MockExams.Queries.GetMockExamDetail;
+using V_Eval_Practice_Service.Domain.Entities;
+using Xunit;
+
+namespace V_Eval_Practice_Service.Tests.Features.MockExams;
+
+public class GetMockExamDetailQueryHandlerTests
+{
+    [Fact]
+    public async Task Handle_WhenSubmissionContainsDuplicateAnswerRows_DeduplicatesByQuestionIdAndIncludesPassages()
+    {
+        var submissionId = Guid.NewGuid();
+        var examId = Guid.NewGuid();
+        var studentId = Guid.NewGuid();
+        var q1 = Guid.NewGuid();
+        var q2 = Guid.NewGuid();
+
+        var submission = new ExamSubmission
+        {
+            SubmissionId = submissionId,
+            ExamId = examId,
+            StudentId = studentId,
+            ExamType = "MOCK_EXAM",
+            TotalQuestions = 2,
+            TotalCorrect = 1,
+            TotalScore = 10,
+            Status = "COMPLETED",
+            Answers = new List<SubmissionAnswer>
+            {
+                new() { AnswerId = Guid.NewGuid(), QuestionId = q1, SelectedOption = null, IsCorrect = false, TimeSpentSeconds = 0 },
+                new() { AnswerId = Guid.NewGuid(), QuestionId = q1, SelectedOption = "A", IsCorrect = true, TimeSpentSeconds = 20 },
+                new() { AnswerId = Guid.NewGuid(), QuestionId = q2, SelectedOption = "B", IsCorrect = false, TimeSpentSeconds = 12 },
+                new() { AnswerId = Guid.NewGuid(), QuestionId = q2, SelectedOption = "B", IsCorrect = false, TimeSpentSeconds = 12 }
+            }
+        };
+
+        var repoMock = new Mock<IMockExamRepository>();
+        repoMock.Setup(r => r.GetByIdWithDetailsAsync(submissionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(submission);
+
+        var contentMock = new Mock<IContentGrpcClient>();
+        contentMock.Setup(c => c.GetExamAnswerKeysAsync(examId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<Guid, ExamQuestionKeyDto>
+            {
+                [q1] = new(q1, 1, "A", Guid.NewGuid().ToString(), 2, "Kỹ năng 1", "", "", "Nội dung 1", new[] { "Opt A", "Opt B" }, "Giải thích 1", "Ngữ liệu văn học", "Đoạn đọc 1"),
+                [q2] = new(q2, 2, "C", Guid.NewGuid().ToString(), 2, "Kỹ năng 2", "", "", "Nội dung 2", new[] { "Opt A", "Opt B", "Opt C" }, "Giải thích 2")
+            });
+
+        var identityMock = new Mock<IIdentityGrpcClient>();
+        identityMock.Setup(i => i.GetStudentNamesAsync(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<Guid, string> { [studentId] = "Lê Hoàng Nam" });
+
+        var handler = new GetMockExamDetailQueryHandler(
+            repoMock.Object,
+            contentMock.Object,
+            identityMock.Object,
+            NullLogger<GetMockExamDetailQueryHandler>.Instance);
+
+        var result = await handler.Handle(new GetMockExamDetailQuery(submissionId), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Answers.Should().HaveCount(2);
+        result.Value.Answers[0].QuestionId.Should().Be(q1);
+        result.Value.Answers[0].SelectedOption.Should().Be("A");
+        result.Value.Answers[0].PassageTitle.Should().Be("Đoạn đọc 1");
+        result.Value.Answers[0].PassageContent.Should().Be("Ngữ liệu văn học");
+        result.Value.Answers[1].QuestionId.Should().Be(q2);
+    }
+}

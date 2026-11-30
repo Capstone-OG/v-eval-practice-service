@@ -5,6 +5,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using V_Eval_Practice_Service.Application.Common.Graph;
+using V_Eval_Practice_Service.Application.Common.Interfaces;
 using V_Eval_Practice_Service.Application.Common.Interfaces.Repositories;
 using V_Eval_Practice_Service.Application.Common.Interfaces.Services;
 using V_Eval_Practice_Service.Domain.Entities;
@@ -17,6 +19,8 @@ public class ClassHeatmapAggregatorService : IClassHeatmapAggregatorService
     private readonly IClassHeatmapRepository _heatmapRepo;
     private readonly IStudentActivityRepository _activityRepo;
     private readonly IClassHeatmapCacheService _cacheService;
+    private readonly IContentGrpcClient _contentGrpcClient;
+    private readonly ILearningProfileRepository _learningProfileRepository;
     private readonly PracticeDbContext _context;
     private readonly ILogger<ClassHeatmapAggregatorService> _logger;
 
@@ -24,12 +28,16 @@ public class ClassHeatmapAggregatorService : IClassHeatmapAggregatorService
         IClassHeatmapRepository heatmapRepo,
         IStudentActivityRepository activityRepo,
         IClassHeatmapCacheService cacheService,
+        IContentGrpcClient contentGrpcClient,
+        ILearningProfileRepository learningProfileRepository,
         PracticeDbContext context,
         ILogger<ClassHeatmapAggregatorService> logger)
     {
         _heatmapRepo = heatmapRepo;
         _activityRepo = activityRepo;
         _cacheService = cacheService;
+        _contentGrpcClient = contentGrpcClient;
+        _learningProfileRepository = learningProfileRepository;
         _context = context;
         _logger = logger;
     }
@@ -38,6 +46,7 @@ public class ClassHeatmapAggregatorService : IClassHeatmapAggregatorService
     {
         _logger.LogInformation("[Aggregator] Bắt đầu tổng hợp ma trận nhiệt cho Lớp {ClassId}...", classId);
 
+        var classEntity = await _heatmapRepo.GetClassByIdAsync(classId, ct);
         var enrollments = await _heatmapRepo.GetClassEnrollmentsAsync(classId, ct);
         int totalStudents = enrollments.Count;
 
@@ -54,7 +63,20 @@ public class ClassHeatmapAggregatorService : IClassHeatmapAggregatorService
             return;
         }
 
+        var (skillNameMap, skillDomainMap) = await MicroGroupDomainHelper.TryLoadSkillMapsAsync(
+            _contentGrpcClient, _logger, ct);
+
+        string? classDomainCode = classEntity != null
+            ? (MicroGroupDomainHelper.NormalizeDomainCode(classEntity.DomainCode)
+               ?? MicroGroupDomainHelper.NormalizeDomainCode(classEntity.Name))
+            : null;
+
         var enrolledStudentIds = enrollments.Select(e => e.StudentId).ToHashSet();
+        var profileList = await _learningProfileRepository.GetByStudentIdsAsync(enrolledStudentIds.ToList(), ct);
+        var profileByStudentSkill = profileList
+            .GroupBy(p => (p.StudentId, p.SkillId))
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.LastUpdated).First().MasteryScore);
+
         var skillGroups = heatmaps
             .Where(h => enrolledStudentIds.Contains(h.StudentId))
             .GroupBy(h => h.SkillId)
@@ -65,21 +87,45 @@ public class ClassHeatmapAggregatorService : IClassHeatmapAggregatorService
         foreach (var group in skillGroups)
         {
             var first = group.First();
-            var skillPlts = group.Select(g => g.PltValue).ToList();
+            string resolvedDomain = skillDomainMap.TryGetValue(group.Key, out var mappedDomain)
+                ? mappedDomain
+                : (MicroGroupDomainHelper.NormalizeDomainCode(first.DomainCode) ?? first.DomainCode);
 
-            // Nếu số học sinh đã có điểm ít hơn sĩ số lớp, điền mặc định 0.1000 cho các bạn chưa học
-            int missingStudents = Math.Max(0, totalStudents - skillPlts.Count);
-            for (int i = 0; i < missingStudents; i++)
+            if (!string.IsNullOrEmpty(classDomainCode)
+                && !string.Equals(resolvedDomain, classDomainCode, StringComparison.OrdinalIgnoreCase))
             {
-                skillPlts.Add(0.1000);
+                continue;
             }
 
+            string resolvedSkillName = skillNameMap.TryGetValue(group.Key, out var mappedName) && !string.IsNullOrWhiteSpace(mappedName)
+                ? mappedName
+                : first.SkillName;
+
+            var scoreByStudent = new Dictionary<Guid, double>();
+            foreach (var cell in group)
+            {
+                scoreByStudent[cell.StudentId] = cell.PltValue;
+            }
+
+            // Bổ sung điểm P(L0)/P(Lt) thực tế từ LearningProfiles cho các học sinh trong lớp chưa có dòng ClassSkillHeatmap
+            foreach (var stId in enrolledStudentIds)
+            {
+                if (!scoreByStudent.ContainsKey(stId)
+                    && profileByStudentSkill.TryGetValue((stId, group.Key), out var profMastery))
+                {
+                    scoreByStudent[stId] = profMastery;
+                }
+            }
+
+            var skillPlts = scoreByStudent.Values.ToList();
+            if (skillPlts.Count == 0) continue;
+
+            // Tính trung bình, tỉ lệ yếu và độ lệch chuẩn trên số học sinh thực sự có dữ liệu (không nhồi điểm giả 0.10)
             double avgPlt = Math.Round(skillPlts.Average(), 4);
             int strugglingCount = skillPlts.Count(p => p < 0.50);
-            double strugglingRate = Math.Round((double)strugglingCount / totalStudents, 4);
+            double strugglingRate = Math.Round((double)strugglingCount / skillPlts.Count, 4);
 
-            // Tính phương sai và độ lệch chuẩn mẫu sigma
-            double variance = skillPlts.Sum(p => Math.Pow(p - avgPlt, 2)) / totalStudents;
+            double variance = skillPlts.Sum(p => Math.Pow(p - avgPlt, 2)) / skillPlts.Count;
             double stdDevPlt = Math.Round(Math.Sqrt(variance), 4);
 
             // Cờ phân hóa 2 cực: sigma >= 0.28 VÀ struggling_rate >= 0.30
@@ -104,11 +150,11 @@ public class ClassHeatmapAggregatorService : IClassHeatmapAggregatorService
             {
                 ClassId = classId,
                 SkillId = group.Key,
-                SkillName = first.SkillName,
-                DomainCode = first.DomainCode,
+                SkillName = resolvedSkillName,
+                DomainCode = resolvedDomain,
                 AveragePlt = avgPlt,
                 StrugglingCount = strugglingCount,
-                TotalStudents = totalStudents,
+                TotalStudents = skillPlts.Count,
                 StrugglingRate = strugglingRate,
                 StdDevPlt = stdDevPlt,
                 AlertStatus = alertStatus,

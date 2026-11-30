@@ -1290,6 +1290,14 @@
 - **Stale Cache Invalidation Guard**: If cached response objects contain legacy masked identifiers (`r.StudentName.StartsWith("Học sinh #")`), the cache is immediately bypassed to re-query fresh live identities and re-populate the cache.
 - **Verification**: `dotnet test` passed 20/20 unit tests (100%); `dotnet build` succeeded with 0 warnings and 0 errors.
 
+### 14.13 Real-Time Student Identity & Skill Name Enrichment for Micro Study Groups (`AutoPartitionMicroGroupsCommandHandler.cs`, `GetClassMicroGroupsQueryHandler.cs`, `ClassMicroGroupDtos.cs`) [23/11/2026]
+- **Inter-Service gRPC Integration**: Injected `IIdentityGrpcClient` and `IContentGrpcClient` into `AutoPartitionMicroGroupsCommandHandler` and `GetClassMicroGroupsQueryHandler`. Resolves real student full names from `v_eval_identity."Users"` via `GetStudentNamesAsync` and resolves human-readable skill names from Content Service via `GetSkillsTreeAsync`.
+- **DTO Model Enrichment**:
+  - `ClassGroupMemberDto`: Extended with `Name` and `Mastery` properties, directly delivering student full names and mastery scores to clients without client-side guessing.
+  - `ClassMicroGroupDto`: Extended with `CommonWeakSkillNames` containing resolved Vietnamese pedagogical skill names, preventing raw GUID leakage.
+- **Performance Optimization**: Gathers all unique `StudentId` references across micro-groups into a single batch query, preventing N+1 gRPC calls.
+- **Verification**: `V-Eval-Practice_Service.Application.csproj` and `V-Eval-Practice_Service.Infrastructure.csproj` compiled with 0 warnings and 0 errors.
+
 ---
 
 ### 10.11 [20/11/2026] - End-to-End Student Journey Unification: 9-Subject Diagnostic, Full-Spectrum Grade 10–12 3-Zone Roadmap, Passage Context Delivery, Backend Tuition Gate & Authentic PLAR Engine
@@ -1322,3 +1330,35 @@
 - Upgraded `ContentGrpcClient` channel size to 32 MB to support full curriculum metadata hydration in roadmap queries.
 - Enabled Npgsql transient retry and `AsSplitQuery()` in `ScheduleService`, and bound student timetable metadata to paid `CourseRegistrations`.
 - Extended `RoadmapApprovalWorkflow` with `PENDING_MANAGER_APPROVAL`, `campusId` queue scoping, and manager-to-director exception escalation (`EscalateToDirector`).
+
+## [26/11/2026] Proctoring Queue & Mock Exam Detail Student Name Resolution Acceptance
+- **Identity gRPC Batch Enrichment**: Updated `GetFlaggedSubmissionsQueryHandler` and `GetMockExamDetailQueryHandler` to inject `IIdentityGrpcClient` and resolve real student full names (`StudentName`) via `GetStudentNamesAsync`, eliminating raw GUID display in teacher proctoring queues and review modals.
+- **Submission Timestamp Alignment**: Extended `FlaggedMockExamDto` with `SubmittedAt` (`null` while `IN_PROGRESS`, `CompletedAt` once submitted) while maintaining positional backward compatibility.
+- **Verification**: `dotnet build V-Eval-Practice_Service.API.csproj` succeeded with 0 warnings and 0 errors; `dotnet test --no-restore` passed 20/20 unit tests.
+
+## [28/11/2026] Domain-Scoped & Teacher-Authorized Micro-Group Partitioning Acceptance
+- **Domain Scoping Helper (`MicroGroupDomainHelper.cs`)**: Extracted shared domain normalization and resolution across `AutoPartitionMicroGroupsCommandHandler`, `GetClassMicroGroupsQueryHandler`, and `ClassMicroClusterer`, deriving `effectiveDomainCode` from explicit request parameters, focus skill metadata, `Class.DomainCode`, `Teacher.Specialty` (via `IdentityGrpcClient.GetTeacherProfileAsync`), or class title.
+- **Cross-Domain Leakage Prevention**: Scoped student `LearningProfiles`, K-Means feature vectors, weak-skill selections, and member `Mastery` averages strictly to `effectiveDomainCode`, preventing cross-subject skills (e.g. Math, Physics, History) from appearing in a Language class's micro-groups.
+- **Teacher Ownership & Explicit Focus Support**: Wired `AutoPartitionMicroGroupsRequestDto` (`DomainCode`, `FocusSkillId`, `FocusSkillName`, `TargetStudentIds`) and JWT teacher ownership enforcement (`targetClass.TeacherId == RequestingTeacherId`) in `ClassesController`. Also scoped `GetClassHeatmapQueryHandler` (`ClassType == 1`) by `effectiveDomainCode`.
+- **Verification**: Added `MicroGroupDomainScopingTests.cs`; `dotnet test --no-restore` passed 31/31 tests; `V-Eval-Practice_Service.API` compiled with 0 errors and 0 warnings.
+
+## [29/11/2026] Data-Driven Micro-Group Title Synchronization & Authentic Heatmap Aggregation Acceptance
+- **Canonical Taxonomy Precedence & Stale Title Self-Healing (`MicroGroupDomainHelper.cs`)**:
+  - Removed bare `"hóa"` substring matching (which previously false-matched `"tối ưu hóa"` to `DOM_NAT_SCI`), treated `"GENERAL"`/`"ALL"` as unset, and resolved skill domains using `SubjectName` before `DomainCode`/`DomainName`.
+  - Updated `BuildGroupDtos` to automatically rebuild `FocusArea`, `GroupName`, and `RecommendedWorksheetTitle` from domain-filtered skills whenever stored DB records contain cross-domain skills or drifted group titles.
+- **Accurate Heatmap Aggregation Without Synthetic Padding (`ClassHeatmapAggregatorService.cs`, `GetClassHeatmapQueryHandler.cs`, `ClassHeatmapRepository.cs`)**:
+  - Removed artificial `0.1000` (10%) padding for unassessed students, backfilled missing cells from real `LearningProfiles` where present, computed column averages/struggling rates strictly over assessed students, aligned summary and cell domain filtering with live `SkillsTree` canonical domains, and upgraded the cache namespace to `heatmap:v2:`.
+- **Verification**: Expanded `MicroGroupDomainScopingTests.cs`; `dotnet test --no-restore` passed **35/35** unit tests (100%).
+
+## [29/11/2026] Post-Exam Outcome Tracking & Training Effectiveness Evaluation Acceptance (`v_eval_outcome`)
+- **Two-Table Core Schema (`RealExamResults`, `CohortOutcomeSummaries`)**: Implemented strict OS-01 compliance by consolidating `v_eval_outcome` into two lean aggregates without university admission or major-selection tracking.
+- **Immutable Baseline & Course-End Snapshots (`BR-B`)**: Automatically attaches the student's earliest completed diagnostic score (`BASELINE`, scaled 0–1200) and end-of-course forecast (`COURSE_END` with `+-1.96 SEM` bounds) while rejecting client-supplied snapshot overrides or admission fields (`OS-01`, `BR-A`).
+- **Exception Flows, RBAC & k-Anonymity (`BR-C`, `BR-D`, `BR-E`, `BR-F`)**: Preserves official scores even when baseline is absent (`ScoreGain = null`), excludes pre-completion exam attempts from forecast accuracy metrics, enforces student ownership and manager `campusId` isolation, and suppresses cohort statistics whenever `N < 5`.
+- **Student-Level Outcome Breakdown & Verification**: `GetCampusOutcomeReportAsync` and `GetSystemOutcomeReportAsync` return `StudentResults` enriched with student identity metadata and course codes, and `VerifyRealExamResultAsync` allows Managers/Directors to verify attached score reports.
+- **Verification**: `dotnet build` succeeded with 0 warnings and 0 errors; `dotnet test` passed **31/31** unit tests.
+
+## [29/11/2026] Authentic 120-Question V-ACT Mock Exam Loading & Fallback Removal Acceptance
+- **Passage Propagation & ReadOnly gRPC Loading (`StartMockExamDtos.cs`, `StartMockExamCommandHandler.cs`)**: Switched to `GetMilestoneQuizReadOnlyAsync` so mock exam starts never synthesize topical practice exams, and extended `MockExamQuestionDto` with `PassageTitle` and `PassageContent` for V-ACT reading comprehension groups.
+- **Removal of 10-Question Mock Fallback & Session Healing**: Removed `GenerateFallbackMockQuestions` (which previously returned 10 hardcoded sample questions on empty/failed gRPC responses) in favor of explicit domain errors (`MockExam.ContentServiceUnavailable` / `MockExam.QuestionsNotFound`), and healed any active `IN_PROGRESS` session whose persisted `TotalQuestions` drifted (`10` -> `120`).
+- **Detail Review Deduplication & Passage Propagation (`GetMockExamDetailQueryHandler.cs`, `GetMockExamDetailDtos.cs`)**: Added `DeduplicateAnswers` keyed by `QuestionId` (preferring answered rows) to prevent duplicated `SubmissionAnswers` counts in mock exam history and exposed `PassageTitle`/`PassageContent` per reviewed item.
+- **Verification**: Added `StartMockExamCommandHandlerTests.cs` and `GetMockExamDetailQueryHandlerTests.cs`; `dotnet test --no-restore` passed **50/50** unit tests (100%) and `V-Eval-Practice_Service.API` compiled with **0 warnings and 0 errors**.

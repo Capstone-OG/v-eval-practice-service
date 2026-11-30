@@ -5,6 +5,9 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
+using Microsoft.Extensions.Logging;
+using V_Eval_Practice_Service.Application.Common.Graph;
+using V_Eval_Practice_Service.Application.Common.Interfaces;
 using V_Eval_Practice_Service.Application.Common.Interfaces.Repositories;
 using V_Eval_Practice_Service.Application.Common.Models;
 using V_Eval_Practice_Service.Application.Features.Classes.DTOs;
@@ -15,13 +18,25 @@ public class GetClassMicroGroupsQueryHandler : IRequestHandler<GetClassMicroGrou
 {
     private readonly IClassGroupRepository _classGroupRepository;
     private readonly IClassEnrollmentRepository _classEnrollmentRepository;
+    private readonly IIdentityGrpcClient _identityGrpcClient;
+    private readonly IContentGrpcClient _contentGrpcClient;
+    private readonly ILearningProfileRepository _learningProfileRepository;
+    private readonly ILogger<GetClassMicroGroupsQueryHandler> _logger;
 
     public GetClassMicroGroupsQueryHandler(
         IClassGroupRepository classGroupRepository,
-        IClassEnrollmentRepository classEnrollmentRepository)
+        IClassEnrollmentRepository classEnrollmentRepository,
+        IIdentityGrpcClient identityGrpcClient,
+        IContentGrpcClient contentGrpcClient,
+        ILearningProfileRepository learningProfileRepository,
+        ILogger<GetClassMicroGroupsQueryHandler> logger)
     {
         _classGroupRepository = classGroupRepository;
         _classEnrollmentRepository = classEnrollmentRepository;
+        _identityGrpcClient = identityGrpcClient;
+        _contentGrpcClient = contentGrpcClient;
+        _learningProfileRepository = learningProfileRepository;
+        _logger = logger;
     }
 
     public async Task<Result<List<ClassMicroGroupDto>>> Handle(
@@ -37,26 +52,50 @@ public class GetClassMicroGroupsQueryHandler : IRequestHandler<GetClassMicroGrou
 
         var groups = await _classGroupRepository.GetGroupsByClassIdAsync(request.ClassId, cancellationToken);
 
-        var dtos = groups.Select(g => new ClassMicroGroupDto(
-            GroupId: g.GroupId,
-            ClassId: g.ClassId,
-            GroupName: g.GroupName,
-            FocusArea: g.FocusArea,
-            CommonWeakSkillIds: !string.IsNullOrEmpty(g.CommonWeakSkillIds)
-                ? JsonSerializer.Deserialize<List<string>>(g.CommonWeakSkillIds) ?? new List<string>()
-                : new List<string>(),
-            RecommendedWorksheetTitle: g.RecommendedWorksheetTitle,
-            AssignedWorksheetId: g.AssignedWorksheetId,
-            AssignedWorksheetTitle: g.AssignedWorksheetTitle,
-            WorksheetAssignedAt: g.WorksheetAssignedAt,
-            CreatedAt: g.CreatedAt,
-            MemberCount: g.Members.Count,
-            Members: g.Members.Select(m => new ClassGroupMemberDto(
-                GroupMemberId: m.GroupMemberId,
-                StudentId: m.StudentId,
-                JoinedAt: m.JoinedAt
-            )).ToList()
-        )).ToList();
+        // Thu thập toàn bộ ID học sinh trong các nhóm để nạp tên thật từ Identity Service
+        var studentIds = groups.SelectMany(g => g.Members.Select(m => m.StudentId)).Distinct().ToList();
+        var studentNames = new Dictionary<Guid, string>();
+        if (studentIds.Count > 0)
+        {
+            try
+            {
+                studentNames = await _identityGrpcClient.GetStudentNamesAsync(studentIds, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Không thể lấy tên học sinh từ Identity qua gRPC trong GetClassMicroGroups.");
+            }
+        }
+
+        string? teacherSpecialty = await MicroGroupDomainHelper.TryGetTeacherSpecialtyAsync(
+            _identityGrpcClient, targetClass.TeacherId, _logger, cancellationToken);
+
+        // Nạp cây kỹ năng để ánh xạ ID kỹ năng sang tên thật & lọc đúng miền phụ trách
+        var (skillNameMap, skillDomainMap) = await MicroGroupDomainHelper.TryLoadSkillMapsAsync(
+            _contentGrpcClient, _logger, cancellationToken);
+
+        string? effectiveDomainCode = MicroGroupDomainHelper.ResolveEffectiveDomainCode(
+            null,
+            targetClass,
+            teacherSpecialty,
+            null,
+            skillDomainMap
+        );
+
+        // Nạp hồ sơ năng lực của học sinh để hiển thị độ làm chủ đúng trong môn của lớp
+        var profiles = studentIds.Count > 0
+            ? await _learningProfileRepository.GetByStudentIdsAsync(studentIds, cancellationToken)
+            : new List<Domain.Entities.LearningProfile>();
+        var profilesByStudent = profiles.GroupBy(p => p.StudentId).ToDictionary(g => g.Key, g => g.ToList());
+
+        var dtos = MicroGroupDomainHelper.BuildGroupDtos(
+            groups,
+            studentNames,
+            profilesByStudent,
+            skillNameMap,
+            skillDomainMap,
+            effectiveDomainCode
+        );
 
         return Result<List<ClassMicroGroupDto>>.Success(dtos);
     }

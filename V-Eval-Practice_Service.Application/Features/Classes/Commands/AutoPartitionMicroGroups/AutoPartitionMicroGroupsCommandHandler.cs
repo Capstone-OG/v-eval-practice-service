@@ -21,6 +21,7 @@ public class AutoPartitionMicroGroupsCommandHandler : IRequestHandler<AutoPartit
     private readonly IClassGroupRepository _classGroupRepository;
     private readonly ILearningProfileRepository _learningProfileRepository;
     private readonly IContentGrpcClient _contentGrpcClient;
+    private readonly IIdentityGrpcClient _identityGrpcClient;
     private readonly IClassMicroClusterer _microClusterer;
     private readonly ILogger<AutoPartitionMicroGroupsCommandHandler> _logger;
 
@@ -29,6 +30,7 @@ public class AutoPartitionMicroGroupsCommandHandler : IRequestHandler<AutoPartit
         IClassGroupRepository classGroupRepository,
         ILearningProfileRepository learningProfileRepository,
         IContentGrpcClient contentGrpcClient,
+        IIdentityGrpcClient identityGrpcClient,
         IClassMicroClusterer microClusterer,
         ILogger<AutoPartitionMicroGroupsCommandHandler> logger)
     {
@@ -36,6 +38,7 @@ public class AutoPartitionMicroGroupsCommandHandler : IRequestHandler<AutoPartit
         _classGroupRepository = classGroupRepository;
         _learningProfileRepository = learningProfileRepository;
         _contentGrpcClient = contentGrpcClient;
+        _identityGrpcClient = identityGrpcClient;
         _microClusterer = microClusterer;
         _logger = logger;
     }
@@ -46,7 +49,7 @@ public class AutoPartitionMicroGroupsCommandHandler : IRequestHandler<AutoPartit
     {
         _logger.LogInformation("Bắt đầu tự động phân chia nhóm vi mô (3 - 5 bạn) cho lớp {ClassId}", request.ClassId);
 
-        // 1. Kiểm tra lớp học tồn tại
+        // 1. Kiểm tra lớp học tồn tại & quyền phụ trách của giảng viên
         var targetClass = await _classEnrollmentRepository.GetClassByIdAsync(request.ClassId, cancellationToken);
         if (targetClass == null)
         {
@@ -54,56 +57,94 @@ public class AutoPartitionMicroGroupsCommandHandler : IRequestHandler<AutoPartit
                 Error.NotFound("Class.NotFound", $"Không tìm thấy lớp học với ID {request.ClassId}."));
         }
 
-        // 2. Lấy danh sách học sinh đang ghi danh trong lớp
+        if (request.IsTeacherOnly && request.RequestingTeacherId.HasValue
+            && (!targetClass.TeacherId.HasValue || targetClass.TeacherId.Value != request.RequestingTeacherId.Value))
+        {
+            return Result<AutoPartitionMicroGroupsResponseDto>.Failure(
+                Error.Forbidden("Class.Forbidden", "Bạn chỉ có quyền phân nhóm học tập cho các lớp học được phân công phụ trách."));
+        }
+
+        // 2. Lấy danh sách học sinh đang ghi danh trong lớp (lọc theo TargetStudentIds nếu có)
         var enrollments = await _classEnrollmentRepository.GetEnrollmentsByClassIdAsync(request.ClassId, cancellationToken);
         var studentIds = enrollments.Select(e => e.StudentId).Distinct().ToList();
 
-        if (studentIds.Count < 3)
+        if (request.TargetStudentIds is { Count: > 0 })
+        {
+            var targetSet = request.TargetStudentIds.ToHashSet();
+            var filteredIds = studentIds.Where(id => targetSet.Contains(id)).ToList();
+            if (filteredIds.Count > 0)
+            {
+                studentIds = filteredIds;
+            }
+        }
+
+        bool hasExplicitFocus = (request.FocusSkillId.HasValue && request.FocusSkillId.Value != Guid.Empty)
+            || !string.IsNullOrWhiteSpace(request.FocusSkillName);
+
+        if (studentIds.Count == 0 || (!hasExplicitFocus && studentIds.Count < 3))
         {
             return Result<AutoPartitionMicroGroupsResponseDto>.Failure(
                 Error.Validation("Class.InsufficientStudents",
                     $"Lớp '{targetClass.Name}' hiện chỉ có {studentIds.Count} học sinh. Cần tối thiểu 3 học sinh để phân nhóm học tập vi mô (3 - 5 bạn/bàn)."));
         }
 
-        // 3. Nạp cây kỹ năng từ Content Service qua gRPC (ánh xạ tên kỹ năng và mã miền)
-        var skillNameMap = new Dictionary<Guid, string>();
-        var skillDomainMap = new Dictionary<Guid, string>();
+        // Lấy họ tên học sinh thật & chuyên môn giảng viên từ Identity Service qua gRPC
+        var studentNames = new Dictionary<Guid, string>();
         try
         {
-            var skillsTree = await _contentGrpcClient.GetSkillsTreeAsync(cancellationToken);
-            foreach (var node in skillsTree)
-            {
-                if (Guid.TryParse(node.SkillId.ToString(), out var gId))
-                {
-                    skillNameMap[gId] = node.Name;
-                    if (!string.IsNullOrEmpty(node.DomainCode))
-                        skillDomainMap[gId] = node.DomainCode;
-                }
-            }
+            studentNames = await _identityGrpcClient.GetStudentNamesAsync(studentIds, cancellationToken);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Không thể kết nối gRPC Content Service để lấy cây kỹ năng. Sử dụng fallback.");
+            _logger.LogWarning(ex, "Không thể kết nối gRPC Identity Service để lấy họ tên học sinh.");
         }
 
-        // 4. Nạp hồ sơ năng lực P(L0) của các học sinh trong lớp
+        string? teacherSpecialty = await MicroGroupDomainHelper.TryGetTeacherSpecialtyAsync(
+            _identityGrpcClient, targetClass.TeacherId, _logger, cancellationToken);
+
+        // 3. Nạp cây kỹ năng từ Content Service qua gRPC (ánh xạ tên kỹ năng và mã miền chuẩn hóa)
+        var (skillNameMap, skillDomainMap) = await MicroGroupDomainHelper.TryLoadSkillMapsAsync(
+            _contentGrpcClient, _logger, cancellationToken);
+
+        // Xác định đúng Miền / Môn học của lớp & giảng viên (ví dụ DOM_LANG cho lớp Sử dụng Ngôn ngữ)
+        string? effectiveDomainCode = MicroGroupDomainHelper.ResolveEffectiveDomainCode(
+            request.DomainCode,
+            targetClass,
+            teacherSpecialty,
+            request.FocusSkillId,
+            skillDomainMap
+        );
+
+        // 4. Nạp hồ sơ năng lực P(L0) của các học sinh trong lớp & lọc CHẶT theo đúng môn/miền của lớp
         var profiles = await _learningProfileRepository.GetByStudentIdsAsync(studentIds, cancellationToken);
         var profilesByStudent = profiles.GroupBy(p => p.StudentId).ToDictionary(g => g.Key, g => g.ToList());
 
-        // 5. Chuẩn bị hồ sơ kỹ năng cho thuật toán phân nhóm vi mô
+        // 5. Chuẩn bị hồ sơ kỹ năng cho thuật toán phân nhóm vi mô (chỉ tính trên đúng môn/miền phụ trách)
         var studentProfileItems = new List<StudentSkillProfileItem>();
+        int targetSlot = MicroGroupDomainHelper.GetDomainSlotIndex(effectiveDomainCode);
+
         foreach (var sId in studentIds)
         {
             var item = new StudentSkillProfileItem { StudentId = sId };
 
-            if (profilesByStudent.TryGetValue(sId, out var sProfiles))
+            var rawProfiles = profilesByStudent.TryGetValue(sId, out var sProfs)
+                ? sProfs
+                : new List<LearningProfile>();
+
+            var scopedProfiles = MicroGroupDomainHelper.FilterProfilesByDomain(
+                rawProfiles,
+                effectiveDomainCode,
+                skillDomainMap
+            );
+
+            if (scopedProfiles.Count > 0)
             {
                 var langList = new List<double>();
                 var mathList = new List<double>();
                 var natList = new List<double>();
                 var socList = new List<double>();
 
-                foreach (var p in sProfiles)
+                foreach (var p in scopedProfiles)
                 {
                     item.SkillScores[p.SkillId] = p.MasteryScore;
 
@@ -119,10 +160,23 @@ public class AutoPartitionMicroGroupsCommandHandler : IRequestHandler<AutoPartit
                     }
                 }
 
-                item.DomainFeatures[0] = langList.Count > 0 ? langList.Average() : 0.50;
-                item.DomainFeatures[1] = mathList.Count > 0 ? mathList.Average() : 0.50;
-                item.DomainFeatures[2] = natList.Count > 0 ? natList.Average() : 0.50;
-                item.DomainFeatures[3] = socList.Count > 0 ? socList.Average() : 0.50;
+                if (targetSlot >= 0)
+                {
+                    item.DomainFeatures = new[] { 0.0, 0.0, 0.0, 0.0 };
+                    item.DomainFeatures[targetSlot] = Math.Round(scopedProfiles.Average(p => p.MasteryScore), 4);
+                }
+                else
+                {
+                    item.DomainFeatures[0] = langList.Count > 0 ? langList.Average() : 0.50;
+                    item.DomainFeatures[1] = mathList.Count > 0 ? mathList.Average() : 0.50;
+                    item.DomainFeatures[2] = natList.Count > 0 ? natList.Average() : 0.50;
+                    item.DomainFeatures[3] = socList.Count > 0 ? socList.Average() : 0.50;
+                }
+            }
+            else if (targetSlot >= 0)
+            {
+                item.DomainFeatures = new[] { 0.0, 0.0, 0.0, 0.0 };
+                item.DomainFeatures[targetSlot] = 0.50;
             }
             else
             {
@@ -132,12 +186,15 @@ public class AutoPartitionMicroGroupsCommandHandler : IRequestHandler<AutoPartit
             studentProfileItems.Add(item);
         }
 
-        // 6. Chạy thuật toán phân nhóm vi mô (đảm bảo 3 <= size <= 5)
+        // 6. Chạy thuật toán phân nhóm vi mô (đảm bảo 3 <= size <= 5 và đúng chuyên đề trong miền)
         int prefSize = request.PreferredGroupSize ?? 4;
         var partitionResults = _microClusterer.Partition(
             studentProfileItems,
             skillNameMap,
-            prefSize
+            prefSize,
+            targetDomainCode: effectiveDomainCode,
+            focusSkillId: request.FocusSkillId,
+            focusSkillName: request.FocusSkillName
         );
 
         // 7. Xóa các nhóm cũ của lớp này (nếu có) và tạo mới
@@ -175,27 +232,15 @@ public class AutoPartitionMicroGroupsCommandHandler : IRequestHandler<AutoPartit
         _logger.LogInformation("Đã phân chia thành công {GroupCount} nhóm vi mô cho lớp '{ClassName}' ({TotalStudents} học sinh)",
             newClassGroups.Count, targetClass.Name, studentIds.Count);
 
-        // 8. Đóng gói DTO phản hồi
-        var groupDtos = newClassGroups.Select(g => new ClassMicroGroupDto(
-            GroupId: g.GroupId,
-            ClassId: g.ClassId,
-            GroupName: g.GroupName,
-            FocusArea: g.FocusArea,
-            CommonWeakSkillIds: !string.IsNullOrEmpty(g.CommonWeakSkillIds)
-                ? JsonSerializer.Deserialize<List<string>>(g.CommonWeakSkillIds) ?? new List<string>()
-                : new List<string>(),
-            RecommendedWorksheetTitle: g.RecommendedWorksheetTitle,
-            AssignedWorksheetId: g.AssignedWorksheetId,
-            AssignedWorksheetTitle: g.AssignedWorksheetTitle,
-            WorksheetAssignedAt: g.WorksheetAssignedAt,
-            CreatedAt: g.CreatedAt,
-            MemberCount: g.Members.Count,
-            Members: g.Members.Select(m => new ClassGroupMemberDto(
-                GroupMemberId: m.GroupMemberId,
-                StudentId: m.StudentId,
-                JoinedAt: m.JoinedAt
-            )).ToList()
-        )).ToList();
+        // 8. Đóng gói DTO phản hồi với họ tên học sinh thật, tên kỹ năng & mastery đúng trong môn phụ trách
+        var groupDtos = MicroGroupDomainHelper.BuildGroupDtos(
+            newClassGroups,
+            studentNames,
+            profilesByStudent,
+            skillNameMap,
+            skillDomainMap,
+            effectiveDomainCode
+        );
 
         var response = new AutoPartitionMicroGroupsResponseDto(
             ClassId: targetClass.ClassId,

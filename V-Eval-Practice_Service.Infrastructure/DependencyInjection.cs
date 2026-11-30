@@ -59,6 +59,9 @@ public static class DependencyInjection
         services.AddScoped<Application.Common.Interfaces.Services.IEarlyWarningSweepService, Services.EarlyWarningSweepService>();
         services.AddHostedService<BackgroundJobs.EarlyWarningSweepWorker>();
 
+        // Post-Exam Outcome Tracking (v_eval_outcome - OS-01 & BR-A -> BR-F)
+        services.AddScoped<Application.Common.Interfaces.Services.IOutcomeTrackingService, Services.OutcomeTrackingService>();
+
         return services;
     }
 }

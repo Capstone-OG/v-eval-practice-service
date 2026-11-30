@@ -116,6 +116,8 @@ public class ClassHeatmapRepository : IClassHeatmapRepository
         }
         else
         {
+            existing.SkillName = summary.SkillName;
+            existing.DomainCode = summary.DomainCode;
             existing.AveragePlt = summary.AveragePlt;
             existing.StrugglingCount = summary.StrugglingCount;
             existing.TotalStudents = summary.TotalStudents;
@@ -142,6 +144,8 @@ public class ClassHeatmapRepository : IClassHeatmapRepository
             }
             else
             {
+                existing.SkillName = item.SkillName;
+                existing.DomainCode = item.DomainCode;
                 existing.AveragePlt = item.AveragePlt;
                 existing.StrugglingCount = item.StrugglingCount;
                 existing.TotalStudents = item.TotalStudents;
