@@ -1,5 +1,14 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - PRACTICE SERVICE
 
+## [01/12/2026] - Sửa Lỗi Điểm Ước Tính ĐGNL Hiển Thị `0` (`0 - 25`) Dù Học Sinh Đã Thi Đầu Vào 30 Câu (`GetStudentDashboardQueryHandler`)
+
+- **Ưu Tiên Bài Thi Có Điểm Thật, Đồng Bộ `ScorePredictions` & `TargetScore` Thực ([`GetStudentDashboardQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Analytics/Queries/GetStudentDashboard/GetStudentDashboardQueryHandler.cs))**:
+  - Trước đây hàm `Handle` lấy mặc định `submissions.FirstOrDefault()` (`Status == "COMPLETED"` mới nhất), nên nếu tồn tại bài thi thử `120` câu bị hoàn thành/chốt với `TotalScore = 0 && TotalCorrect = 0`, hệ thống ghi đè kết quả đánh giá đầu vào `30` câu trước đó thành `CurrentEstimatedScore = 0` và `ConfidenceInterval = "0 - 25"`; đồng thời `roadmap.TargetScore` từng ghi đè `profile.TargetScore` gây lệch mục tiêu giữa Tổng quan và trang Kết quả thi thật (`950` vs `940`).
+  - Cập nhật đồng bộ dữ liệu thật từ DB: ưu tiên `TargetScore` từ Identity gRPC trước rồi mới fallback `ScorePredictions` / `LearningRoadmap`; ưu tiên bản ghi `ScorePrediction` còn mới hơn bài nộp (`PredictedScore`, `PredictedScoreMin..Max`), kế tiếp là bài `COMPLETED` có điểm quy đổi `ScaleSubmissionScore(s) > 0`, BKT `ClassSkillHeatmaps` (`PltValue > 0`), và `Theta0`; bỏ giá trị giả hardcode `600` (trả `0` / `"Chưa có dữ liệu"` nếu chưa có dữ liệu thật).
+- **Kiểm Thử**: Bổ sung [`GetStudentDashboardQueryHandlerTests.cs`](../V-Eval-Practice_Service.Tests/Features/Analytics/GetStudentDashboardQueryHandlerTests.cs); `dotnet test V-Eval-Practice_Service.sln --no-restore` đạt **53/53 Passed** (`0` lỗi, `0` bỏ qua).
+
+---
+
 ## [29/11/2026] - Sửa Lỗi Fallback 10 Câu Mô Phỏng & Bổ Sung Ngữ Liệu `Passage` Cho Phòng Thi Thử V-ACT 120 Câu (`StartMockExamCommandHandler`, `StartMockExamDtos`)
 
 - **Nạp Đầy Đủ Đề Thi Thật 120 Câu Qua gRPC ReadOnly & Bỏ Fallback 10 Câu Giả ([`StartMockExamCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/Commands/StartMockExam/StartMockExamCommandHandler.cs), [`StartMockExamDtos.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/DTOs/StartMockExamDtos.cs))**:

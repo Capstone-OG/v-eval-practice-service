@@ -1,11 +1,8 @@
-# [29/11/2026]
+# [01/12/2026]
 
-## [29/11/2026] - Sửa Đề Thi Thử V-ACT 120 Câu, Khử Trùng Lặp Lịch Sử Thi Thử, Heatmap & Outcome Tracking
+## [01/12/2026] - Đồng Bộ Điểm Ước Tính & Mục Tiêu Thực Từ DB Trên Tổng Quan Học Sinh
 
-- **Phòng Thi & Lịch Sử Thi Thử V-ACT ([StartMockExamCommandHandler.cs](./V-Eval-Practice_Service.Application/Features/MockExams/Commands/StartMockExam/StartMockExamCommandHandler.cs), [GetMockExamDetailQueryHandler.cs](./V-Eval-Practice_Service.Application/Features/MockExams/Queries/GetMockExamDetail/GetMockExamDetailQueryHandler.cs), [GetMockExamDetailDtos.cs](./V-Eval-Practice_Service.Application/Features/MockExams/DTOs/GetMockExamDetailDtos.cs))**:
-  - Nạp đề thật 120 câu qua `GetMilestoneQuizReadOnlyAsync`, bỏ fallback 10 câu giả, tự đồng bộ phiên cũ lưu nhầm 10 câu và trả `PassageTitle`/`PassageContent` cho cả phòng thi lẫn chi tiết lịch sử.
-  - Thêm `DeduplicateAnswers` theo `QuestionId` trong `GetMockExamDetailQueryHandler` để chống nhân đôi số câu đáp án trong lịch sử làm bài.
-- **Nhóm Vi Mô & Heatmap ([MicroGroupDomainHelper.cs](./V-Eval-Practice_Service.Application/Common/Graph/MicroGroupDomainHelper.cs), [ClassHeatmapAggregatorService.cs](./V-Eval-Practice_Service.Infrastructure/Services/ClassHeatmapAggregatorService.cs), [GetClassHeatmapQueryHandler.cs](./V-Eval-Practice_Service.Application/Features/Classes/Queries/GetClassHeatmap/GetClassHeatmapQueryHandler.cs), [ClassHeatmapRepository.cs](./V-Eval-Practice_Service.Infrastructure/Persistence/Repositories/ClassHeatmapRepository.cs))**:
-  - Sửa phân loại miền theo `SubjectName`, bỏ nhồi điểm giả `0.1000` và tự dựng lại tiêu đề nhóm cũ bị lệch môn.
-- **Post-Exam Outcome Tracking**: Hoàn thiện `v_eval_outcome` và `OutcomesController`.
-- **Kiểm thử mới nhất**: `dotnet test --no-restore` đạt **50/50 Passed** (`0` lỗi); `V-Eval-Practice_Service.API` build **0 cảnh báo, 0 lỗi**.
+- **Tổng Quan Học Tập Backend ([GetStudentDashboardQueryHandler.cs](./V-Eval-Practice_Service.Application/Features/Analytics/Queries/GetStudentDashboard/GetStudentDashboardQueryHandler.cs), [GetStudentDashboardQueryHandlerTests.cs](./V-Eval-Practice_Service.Tests/Features/Analytics/GetStudentDashboardQueryHandlerTests.cs))**:
+  - Đồng bộ nguồn dữ liệu thật với `OutcomeTrackingService` và Core Flow 6: ưu tiên `TargetScore` từ Identity Profile trước `LearningRoadmap` (khắc phục lệch mục tiêu `950` vs `940`); ưu tiên `ScorePredictions` khi còn mới hơn bài nộp (`PredictedScore`, `PredictedScoreMin..Max`) và chọn bài `COMPLETED` có `ScaleSubmissionScore(s) > 0` trước bài `0` điểm.
+  - Bỏ giá trị giả hardcode `600` (trả `0` / `"Chưa có dữ liệu"` nếu chưa có dữ liệu đo lường thật).
+- **Kiểm thử mới nhất**: `dotnet test V-Eval-Practice_Service.sln --no-restore` đạt **53/53 Passed** (`0` lỗi, `0` bỏ qua).

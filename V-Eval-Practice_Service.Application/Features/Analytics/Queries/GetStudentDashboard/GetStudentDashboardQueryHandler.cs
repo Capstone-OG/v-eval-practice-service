@@ -20,6 +20,7 @@ public class GetStudentDashboardQueryHandler : IRequestHandler<GetStudentDashboa
     private readonly IExamSubmissionRepository _submissionRepository;
     private readonly ILearningRoadmapRepository _roadmapRepository;
     private readonly IIdentityGrpcClient _identityGrpcClient;
+    private readonly IScorePredictionRepository? _predictionRepository;
     private readonly ILogger<GetStudentDashboardQueryHandler> _logger;
 
     public GetStudentDashboardQueryHandler(
@@ -28,7 +29,8 @@ public class GetStudentDashboardQueryHandler : IRequestHandler<GetStudentDashboa
         IExamSubmissionRepository submissionRepository,
         ILearningRoadmapRepository roadmapRepository,
         IIdentityGrpcClient identityGrpcClient,
-        ILogger<GetStudentDashboardQueryHandler> logger)
+        ILogger<GetStudentDashboardQueryHandler> logger,
+        IScorePredictionRepository? predictionRepository = null)
     {
         _activityRepository = activityRepository;
         _heatmapRepository = heatmapRepository;
@@ -36,21 +38,24 @@ public class GetStudentDashboardQueryHandler : IRequestHandler<GetStudentDashboa
         _roadmapRepository = roadmapRepository;
         _identityGrpcClient = identityGrpcClient;
         _logger = logger;
+        _predictionRepository = predictionRepository;
     }
 
     public async Task<Result<StudentDashboardResponseDto>> Handle(GetStudentDashboardQuery request, CancellationToken ct)
     {
         var studentId = request.StudentId;
 
-        // 1. Lấy mục tiêu điểm số của học sinh từ Identity gRPC & Roadmap
+        // 1. Lấy mục tiêu điểm số của học sinh: ưu tiên hồ sơ Identity gRPC trước, chỉ fallback Roadmap nếu chưa có
         string fullName = string.Empty;
         int targetScore = 900;
+        bool hasProfileTarget = false;
         try
         {
             var profile = await _identityGrpcClient.GetStudentProfileAsync(studentId, ct);
-            if (profile.Exists && profile.TargetScore > 0)
+            if (profile.Exists && profile.TargetScore >= 300 && profile.TargetScore <= 1200)
             {
                 targetScore = profile.TargetScore;
+                hasProfileTarget = true;
             }
         }
         catch (Exception ex)
@@ -61,7 +66,7 @@ public class GetStudentDashboardQueryHandler : IRequestHandler<GetStudentDashboa
         }
 
         var roadmap = await _roadmapRepository.GetActiveByStudentIdAsync(studentId, ct);
-        if (roadmap != null && roadmap.TargetScore > 0)
+        if (!hasProfileTarget && roadmap != null && roadmap.TargetScore > 0)
         {
             targetScore = roadmap.TargetScore;
         }
@@ -104,34 +109,76 @@ public class GetStudentDashboardQueryHandler : IRequestHandler<GetStudentDashboa
             ));
         }
 
-        // 3. Ước lượng điểm số ĐGNL hiện tại (thang 1200) từ bài làm thực tế hoặc ma trận BKT
+        // 3. Ước lượng điểm số ĐGNL hiện tại (thang 1200) đồng bộ với ScorePredictions / bài làm có điểm / BKT / theta_0
         var latestSubmission = submissions.FirstOrDefault();
+        var scoredSubmission = submissions.FirstOrDefault(s => ScaleSubmissionScore(s) > 0);
+        var activeHeatmapCells = heatmaps.Where(h => h.PltValue > 0).ToList();
+        var submissionWithTheta = submissions.FirstOrDefault(s => s.Theta0.HasValue);
+        var latestPrediction = _predictionRepository != null
+            ? await _predictionRepository.GetLatestByStudentIdAsync(studentId, ct)
+            : null;
+
         int estimatedScore;
         int semMargin;
+        string? predictionRangeOverride = null;
+        ExamSubmission? anchorSubmission = scoredSubmission ?? latestSubmission;
 
-        if (latestSubmission != null)
+        bool predictionIsFresh = latestPrediction?.PredictedScore is > 0 &&
+            (scoredSubmission == null || latestPrediction.CreatedAt >= scoredSubmission.CompletedAt.AddSeconds(-5));
+
+        if (predictionIsFresh)
+        {
+            estimatedScore = Math.Clamp(latestPrediction!.PredictedScore!.Value, 0, 1200);
+            semMargin = latestPrediction.SemScore.HasValue && latestPrediction.SemScore.Value > 0
+                ? (int)Math.Round(latestPrediction.SemScore.Value)
+                : 35;
+            if (latestPrediction.PredictedScoreMin.HasValue && latestPrediction.PredictedScoreMax.HasValue)
+            {
+                predictionRangeOverride = $"{latestPrediction.PredictedScoreMin.Value} - {latestPrediction.PredictedScoreMax.Value}";
+            }
+            if (!hasProfileTarget && latestPrediction.TargetScore is >= 300 and <= 1200 && targetScore == 900)
+            {
+                targetScore = latestPrediction.TargetScore.Value;
+            }
+        }
+        else if (scoredSubmission != null)
+        {
+            estimatedScore = ScaleSubmissionScore(scoredSubmission);
+            semMargin = scoredSubmission.TotalQuestions >= 100 ? 25 : 45;
+        }
+        else if (activeHeatmapCells.Count > 0)
+        {
+            estimatedScore = Math.Clamp((int)Math.Round(activeHeatmapCells.Average(h => h.PltValue) * 1200.0), 0, 1200);
+            semMargin = 35;
+        }
+        else if (submissionWithTheta != null)
+        {
+            double pTheta = 1.0 / (1.0 + Math.Exp(-submissionWithTheta.Theta0!.Value));
+            estimatedScore = Math.Clamp((int)Math.Round(pTheta * 1200.0), 0, 1200);
+            semMargin = 45;
+            anchorSubmission = submissionWithTheta;
+        }
+        else if (latestSubmission != null)
         {
             estimatedScore = ScaleSubmissionScore(latestSubmission);
             semMargin = latestSubmission.TotalQuestions >= 100 ? 25 : 45;
         }
-        else if (heatmaps.Count > 0)
-        {
-            estimatedScore = Math.Clamp((int)Math.Round(heatmaps.Average(h => h.PltValue) * 1200.0), 0, 1200);
-            semMargin = 35;
-        }
         else
         {
-            estimatedScore = 600;
-            semMargin = 45;
+            estimatedScore = 0;
+            semMargin = 0;
         }
 
-        string confidenceInterval = $"{Math.Max(0, estimatedScore - semMargin)} - {Math.Min(1200, estimatedScore + semMargin)}";
+        string confidenceInterval = predictionRangeOverride
+            ?? (estimatedScore > 0 && semMargin > 0
+                ? $"{Math.Max(0, estimatedScore - semMargin)} - {Math.Min(1200, estimatedScore + semMargin)}"
+                : "Chưa có dữ liệu");
 
         // 4. Biểu đồ Radar 4 miền năng lực ĐGNL thực tế
-        double fallbackAccuracyPct = latestSubmission != null && latestSubmission.TotalQuestions > 0
-            ? Math.Round((latestSubmission.TotalCorrect / (double)latestSubmission.TotalQuestions) * 100.0, 1)
-            : heatmaps.Count > 0
-                ? Math.Round(heatmaps.Average(h => h.PltValue) * 100.0, 1)
+        double fallbackAccuracyPct = anchorSubmission != null && anchorSubmission.TotalQuestions > 0
+            ? Math.Round((anchorSubmission.TotalCorrect / (double)anchorSubmission.TotalQuestions) * 100.0, 1)
+            : activeHeatmapCells.Count > 0
+                ? Math.Round(activeHeatmapCells.Average(h => h.PltValue) * 100.0, 1)
                 : 0.0;
 
         var radarCompetencies = new List<RadarCompetencyDto>
