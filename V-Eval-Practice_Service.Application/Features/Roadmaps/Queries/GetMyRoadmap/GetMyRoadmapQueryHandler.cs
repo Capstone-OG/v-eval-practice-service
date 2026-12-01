@@ -28,6 +28,7 @@ public class GetMyRoadmapQueryHandler : IRequestHandler<GetMyRoadmapQuery, Resul
     private readonly IStageProgressRepository _stageProgressRepository;
     private readonly IClassHeatmapRepository _heatmapRepository;
     private readonly IContentGrpcClient _contentGrpcClient;
+    private readonly IIdentityGrpcClient? _identityGrpcClient;
     private readonly ILogger<GetMyRoadmapQueryHandler> _logger;
 
     public GetMyRoadmapQueryHandler(
@@ -35,12 +36,14 @@ public class GetMyRoadmapQueryHandler : IRequestHandler<GetMyRoadmapQuery, Resul
         IStageProgressRepository stageProgressRepository,
         IClassHeatmapRepository heatmapRepository,
         IContentGrpcClient contentGrpcClient,
-        ILogger<GetMyRoadmapQueryHandler> logger)
+        ILogger<GetMyRoadmapQueryHandler> logger,
+        IIdentityGrpcClient? identityGrpcClient = null)
     {
         _roadmapRepository = roadmapRepository;
         _stageProgressRepository = stageProgressRepository;
         _heatmapRepository = heatmapRepository;
         _contentGrpcClient = contentGrpcClient;
+        _identityGrpcClient = identityGrpcClient;
         _logger = logger;
     }
 
@@ -57,6 +60,24 @@ public class GetMyRoadmapQueryHandler : IRequestHandler<GetMyRoadmapQuery, Resul
             return Result<RoadmapTimelineDto>.Failure(
                 Error.NotFound("Roadmap.NotFound",
                     $"Học sinh {request.StudentId} chưa có lộ trình học tập nào. Vui lòng hoàn thành bài thi chẩn đoán 30 câu để hệ thống khởi tạo bản nháp lộ trình."));
+        }
+
+        // Đồng bộ mục tiêu điểm số mới nhất từ Identity Service (tránh hiển thị mục tiêu cũ bị đóng băng lúc khởi tạo Roadmap)
+        int resolvedTargetScore = roadmap.TargetScore;
+        if (_identityGrpcClient != null)
+        {
+            try
+            {
+                var profile = await _identityGrpcClient.GetStudentProfileAsync(request.StudentId, ct);
+                if (profile.Exists && profile.TargetScore >= 300 && profile.TargetScore <= 1200)
+                {
+                    resolvedTargetScore = profile.TargetScore;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Không thể lấy TargetScore từ Identity gRPC cho học sinh {StudentId}, sử dụng mục tiêu lưu trên Roadmap ({TargetScore}).", request.StudentId, roadmap.TargetScore);
+            }
         }
 
         // Nạp metadata kỹ năng, môn, chương, bài từ Content Service qua gRPC
@@ -230,7 +251,7 @@ public class GetMyRoadmapQueryHandler : IRequestHandler<GetMyRoadmapQuery, Resul
             RoadmapId: roadmap.RoadmapId,
             StudentId: roadmap.StudentId,
             DiagnosticSubmissionId: roadmap.DiagnosticSubmissionId,
-            TargetScore: roadmap.TargetScore,
+            TargetScore: resolvedTargetScore,
             TotalMilestones: totalActiveMilestones,
             CompletedMilestones: completedMilestones,
             ProgressPercentage: progressPercentage,
