@@ -1,5 +1,12 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - PRACTICE SERVICE
 
+## [02/12/2026] - Tách Cơ Sở Dữ Liệu Supabase Riêng Cho Practice Service (`Database-per-Service`)
+
+- **Chuyển `DefaultConnection` Sang Project Supabase Riêng ([`appsettings.json`](../V-Eval-Practice_Service.API/appsettings.json))**:
+  - Di chuyển toàn bộ 3 schema `v_eval_practice`, `v_eval_enrollment`, `v_eval_outcome` và lịch sử migration (**32 bảng**, `19` chỉ mục) sang project Supabase độc lập (`veval-practice-db`, Session Pooler cổng `5432`, `Maximum Pool Size=15`), xác nhận đối chiếu khớp `100%` số dòng và đã ghi nhận dữ liệu nộp bài mới trực tiếp.
+
+---
+
 ## [01/12/2026] - Sửa Lỗi Điểm Ước Tính ĐGNL Hiển Thị `0` (`0 - 25`) Dù Học Sinh Đã Thi Đầu Vào 30 Câu (`GetStudentDashboardQueryHandler`)
 
 - **Ưu Tiên Bài Thi Có Điểm Thật, Đồng Bộ `ScorePredictions` & `TargetScore` Thực ([`GetStudentDashboardQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Analytics/Queries/GetStudentDashboard/GetStudentDashboardQueryHandler.cs))**:
