@@ -36,6 +36,18 @@ public class MentorReviewCommandHandler : IRequestHandler<MentorReviewCommand, R
                 Error.NotFound("Submission.NotFound", $"Không tìm thấy phiên làm bài thi thử với ID {request.SubmissionId}."));
         }
 
+        var accessError = await MockExamAccessGuard.AuthorizeSubmissionAccessAsync(
+            submission,
+            request.RequestingTeacherId,
+            isStudentOnly: false,
+            isTeacherOnly: request.IsTeacherOnly,
+            _mockExamRepository,
+            cancellationToken);
+        if (accessError != null)
+        {
+            return Result<MentorReviewResponseDto>.Failure(accessError);
+        }
+
         if (submission.Status == "IN_PROGRESS")
         {
             return Result<MentorReviewResponseDto>.Failure(

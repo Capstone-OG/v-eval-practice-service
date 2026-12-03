@@ -1,5 +1,20 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - PRACTICE SERVICE
 
+## [03/12/2026] - Đồng Bộ Lớp Phụ Trách, Ngưỡng Vi Phạm `>= 3` & Phân Quyền Giáo Viên Xem Ảnh Webcam Thi Thử (`MockExams`)
+
+- **Gắn `EnrolledClassId` Cho Phiên Thi Thử 120 Câu ([`StartMockExamCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/Commands/StartMockExam/StartMockExamCommandHandler.cs), [`SubmitMockExamCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/Commands/SubmitMockExam/SubmitMockExamCommandHandler.cs))**:
+  - Trước đây chỉ luồng Diagnostic gán `EnrolledClassId`, còn bài thi thử `MOCK_EXAM` để `EnrolledClassId = null`, khiến bộ lọc `classId` từ màn hình Giáo viên luôn trả danh sách rỗng (`[]`).
+  - Tiêm `IClassEnrollmentRepository` vào `StartMockExamCommandHandler` để gán `EnrolledClassId` ngay lúc bắt đầu (và backfill cho phiên `IN_PROGRESS` resume hoặc lúc nộp bài ở `SubmitMockExamCommandHandler`).
+- **Đồng Bộ Ngưỡng Cảnh Báo Rời Tab `>= 3` ([`LogTabDepartureCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/Commands/LogTabDeparture/LogTabDepartureCommandHandler.cs), [`SubmitMockExamCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/Commands/SubmitMockExam/SubmitMockExamCommandHandler.cs))**:
+  - Đổi điều kiện cắm cờ `FLAGGED_FOR_REVIEW` / `UNDER_REVIEW` từ `> 3` sang `>= 3` cho khớp với ngưỡng khóa bài tự động ở lần rời tab thứ 3 trên Frontend.
+- **Lọc Lớp & Phân Quyền Giáo Viên Xem / Trích Xuất Ảnh Minh Chứng ([`MockExamRepository.cs`](../V-Eval-Practice_Service.Infrastructure/Persistence/Repositories/MockExamRepository.cs), [`MockExamAccessGuard.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/MockExamAccessGuard.cs), [`MockExamsController.cs`](../V-Eval-Practice_Service.API/Controllers/MockExamsController.cs), [`ApiControllerBase.cs`](../V-Eval-Practice_Service.API/Controllers/Base/ApiControllerBase.cs))**:
+  - Mở rộng `MockExamRepository` hỗ trợ lọc theo lớp thuộc `Classes.TeacherId` hoặc `ClassSessions.TeacherId` của giáo viên (kèm fallback qua `ClassEnrollments` cho các bài cũ chưa có `EnrolledClassId`), đồng thời bổ sung cờ `!FaceDetected` vào hàng đợi hậu kiểm.
+  - Bổ sung `GET /api/practice/mock-exams/teacher-submissions` (trả tất cả bài thi thử `MOCK_EXAM` kèm `SnapshotsCount` của học sinh thuộc lớp giáo viên phụ trách) và `GET /api/practice/mock-exams/{submissionId}/snapshots` (trả danh sách ảnh webcam theo thứ tự thời gian kèm `StudentName` và `IntegrityStatus`).
+  - Áp dụng `MockExamAccessGuard` & `ResolveCallerContext()` trên `GetMockExamDetail`, `GetMockExamSnapshots`, `GetFlaggedReviews`, `GetTeacherMockSubmissions` và `MentorReview` (`403 Forbidden` khi học sinh xem chéo hoặc giáo viên truy cập lớp/học sinh không thuộc phạm vi phụ trách).
+- **Kiểm Thử & Biên Dịch**: Bổ sung test trong [`StartMockExamCommandHandlerTests.cs`](../V-Eval-Practice_Service.Tests/Features/MockExams/StartMockExamCommandHandlerTests.cs), [`GetMockExamDetailQueryHandlerTests.cs`](../V-Eval-Practice_Service.Tests/Features/MockExams/GetMockExamDetailQueryHandlerTests.cs) và [`MockExamProctoringAccessTests.cs`](../V-Eval-Practice_Service.Tests/Features/MockExams/MockExamProctoringAccessTests.cs); `dotnet test V-Eval-Practice_Service.Tests.csproj` đạt **63/63 Passed** (`0` Failed, `0` Skipped); `dotnet build V-Eval-Practice_Service.API.csproj` đạt **0 Warning(s), 0 Error(s)**.
+
+---
+
 ## [02/12/2026] - Tách Cơ Sở Dữ Liệu Supabase Riêng Cho Practice Service (`Database-per-Service`)
 
 - **Chuyển `DefaultConnection` Sang Project Supabase Riêng ([`appsettings.json`](../V-Eval-Practice_Service.API/appsettings.json))**:

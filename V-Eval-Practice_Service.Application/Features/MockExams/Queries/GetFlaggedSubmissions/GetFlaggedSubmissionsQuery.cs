@@ -12,7 +12,10 @@ using V_Eval_Practice_Service.Application.Features.MockExams.DTOs;
 
 namespace V_Eval_Practice_Service.Application.Features.MockExams.Queries.GetFlaggedSubmissions;
 
-public record GetFlaggedSubmissionsQuery(Guid? ClassId = null) : IRequest<Result<IReadOnlyList<FlaggedMockExamDto>>>;
+public record GetFlaggedSubmissionsQuery(
+    Guid? ClassId = null,
+    Guid? RequestingTeacherId = null,
+    bool IsTeacherOnly = false) : IRequest<Result<IReadOnlyList<FlaggedMockExamDto>>>;
 
 public class GetFlaggedSubmissionsQueryHandler : IRequestHandler<GetFlaggedSubmissionsQuery, Result<IReadOnlyList<FlaggedMockExamDto>>>
 {
@@ -34,58 +37,32 @@ public class GetFlaggedSubmissionsQueryHandler : IRequestHandler<GetFlaggedSubmi
         GetFlaggedSubmissionsQuery request,
         CancellationToken cancellationToken)
     {
-        _logger.LogInformation("Truy vấn danh sách bài thi thử bị gắn cờ cần Mentor hậu kiểm (ClassId: {ClassId})", request.ClassId);
+        _logger.LogInformation(
+            "Truy vấn danh sách bài thi thử bị gắn cờ cần Mentor hậu kiểm (ClassId: {ClassId}, TeacherId: {TeacherId}, IsTeacherOnly: {IsTeacherOnly})",
+            request.ClassId, request.RequestingTeacherId, request.IsTeacherOnly);
 
-        var submissions = await _mockExamRepository.GetFlaggedSubmissionsAsync(request.ClassId, cancellationToken);
-
-        var studentIds = submissions
-            .Select(s => s.StudentId)
-            .Where(id => id != Guid.Empty)
-            .Distinct()
-            .ToList();
-
-        var studentNames = new Dictionary<Guid, string>();
-        if (studentIds.Count > 0)
+        var classAccessError = await MockExamAccessGuard.EnsureClassAccessAsync(
+            request.ClassId,
+            request.RequestingTeacherId,
+            request.IsTeacherOnly,
+            _mockExamRepository,
+            cancellationToken);
+        if (classAccessError != null)
         {
-            try
-            {
-                studentNames = await _identityGrpcClient.GetStudentNamesAsync(studentIds, cancellationToken);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Không thể tra cứu họ tên thí sinh từ Identity gRPC cho {Count} bài thi bị gắn cờ.", studentIds.Count);
-            }
+            return Result<IReadOnlyList<FlaggedMockExamDto>>.Failure(classAccessError);
         }
 
-        var dtos = submissions.Select(s =>
-        {
-            var resolvedName = studentNames.TryGetValue(s.StudentId, out var name) && !string.IsNullOrWhiteSpace(name)
-                ? name
-                : string.Empty;
-            DateTime? submittedAt = string.Equals(s.Status, "IN_PROGRESS", StringComparison.OrdinalIgnoreCase)
-                ? null
-                : s.CompletedAt;
+        var submissions = await _mockExamRepository.GetFlaggedSubmissionsAsync(
+            request.ClassId,
+            request.RequestingTeacherId,
+            request.IsTeacherOnly,
+            cancellationToken);
 
-            return new FlaggedMockExamDto(
-                s.SubmissionId,
-                s.ExamId,
-                s.StudentId,
-                s.EnrolledClassId,
-                s.TotalScore,
-                s.TotalCorrect,
-                s.TotalQuestions,
-                s.TabDepartureCount,
-                s.IntegrityStatus,
-                s.MentorVerdict,
-                s.MentorNotes,
-                s.StartedAt,
-                s.CompletedAt,
-                s.ProctoringSnapshots?.Count ?? 0,
-                s.Status,
-                resolvedName,
-                submittedAt
-            );
-        }).ToList();
+        var dtos = await MockExamAccessGuard.MapSubmissionsToDtosAsync(
+            submissions,
+            _identityGrpcClient,
+            _logger,
+            cancellationToken);
 
         return Result<IReadOnlyList<FlaggedMockExamDto>>.Success(dtos);
     }

@@ -43,15 +43,19 @@ public class GetMockExamDetailQueryHandler : IRequestHandler<GetMockExamDetailQu
                 Error.NotFound("Submission.NotFound", $"Không tìm thấy phiên làm bài thi thử với ID {request.SubmissionId}."));
         }
 
-        var snapshotDtos = (submission.ProctoringSnapshots ?? Enumerable.Empty<Domain.Entities.ProctoringSnapshot>())
-            .OrderBy(p => p.CapturedAt)
-            .Select(p => new MockExamSnapshotDto(
-                p.Id,
-                p.SnapshotUrl,
-                p.CapturedAt,
-                p.FaceDetected
-            ))
-            .ToList();
+        var accessError = await MockExamAccessGuard.AuthorizeSubmissionAccessAsync(
+            submission,
+            request.RequestingUserId,
+            request.IsStudentOnly,
+            request.IsTeacherOnly,
+            _mockExamRepository,
+            cancellationToken);
+        if (accessError != null)
+        {
+            return Result<GetMockExamDetailResponseDto>.Failure(accessError);
+        }
+
+        var snapshotDtos = MockExamAccessGuard.MapSnapshots(submission.ProctoringSnapshots);
 
         IReadOnlyDictionary<Guid, ExamQuestionKeyDto>? answerKeys = null;
         if (submission.ExamId != Guid.Empty)
@@ -91,22 +95,11 @@ public class GetMockExamDetailQueryHandler : IRequestHandler<GetMockExamDetailQu
             .OrderBy(a => a.QuestionOrder)
             .ToList();
 
-        string studentName = string.Empty;
-        if (submission.StudentId != Guid.Empty)
-        {
-            try
-            {
-                var names = await _identityGrpcClient.GetStudentNamesAsync(new[] { submission.StudentId }, cancellationToken);
-                if (names.TryGetValue(submission.StudentId, out var resolved) && !string.IsNullOrWhiteSpace(resolved))
-                {
-                    studentName = resolved;
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Không thể tra cứu họ tên thí sinh {StudentId} từ Identity Service.", submission.StudentId);
-            }
-        }
+        string studentName = await MockExamAccessGuard.ResolveStudentNameAsync(
+            submission.StudentId,
+            _identityGrpcClient,
+            _logger,
+            cancellationToken);
 
         var response = new GetMockExamDetailResponseDto(
             submission.SubmissionId,
