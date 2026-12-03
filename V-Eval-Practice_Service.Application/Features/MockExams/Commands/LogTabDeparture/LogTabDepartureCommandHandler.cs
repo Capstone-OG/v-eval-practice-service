@@ -45,14 +45,14 @@ public class LogTabDepartureCommandHandler : IRequestHandler<LogTabDepartureComm
                     $"Phiên thi thử {request.SubmissionId} đã kết thúc với trạng thái '{submission.Status}'. Không thể ghi nhận thêm sự kiện vi phạm."));
         }
 
-        // 3. Tăng số lần rời tab và kiểm tra quy tắc liêm chính học thuật (BR-20)
+        // 3. Tăng số lần rời tab và kiểm tra quy tắc liêm chính học thuật (BR-20) — đồng bộ ngưỡng >= 3 lần
         submission.TabDepartureCount += 1;
-        bool isFlagged = submission.TabDepartureCount > 3;
+        bool isFlagged = submission.TabDepartureCount >= 3;
 
         if (isFlagged)
         {
             submission.IntegrityStatus = "FLAGGED_FOR_REVIEW";
-            _logger.LogWarning("Bài thi {SubmissionId} bị cắm cờ gian lận (FLAGGED_FOR_REVIEW) do rời tab {Count} lần (> 3 lần)",
+            _logger.LogWarning("Bài thi {SubmissionId} bị cắm cờ gian lận (FLAGGED_FOR_REVIEW) do rời tab {Count} lần (>= 3 lần)",
                 submission.SubmissionId, submission.TabDepartureCount);
         }
 
@@ -61,8 +61,8 @@ public class LogTabDepartureCommandHandler : IRequestHandler<LogTabDepartureComm
 
         // 4. Tạo thông điệp cảnh báo sư phạm
         string warningMessage = isFlagged
-            ? $"CẢNH BÁO NGHIÊM TRỌNG: Bạn đã rời khỏi màn hình làm bài {submission.TabDepartureCount} lần (vượt quá giới hạn cho phép 3 lần). Bài thi của bạn đã bị gắn cờ nghi vấn gian lận (FLAGGED_FOR_REVIEW) và sẽ được Mentor thẩm định sau khi nộp bài!"
-            : $"CẢNH BÁO LIÊM CHÍNH: Bạn đã rời khỏi màn hình làm bài {submission.TabDepartureCount}/3 lần. Nếu rời màn hình quá 3 lần, bài thi sẽ bị đánh cờ gian lận!";
+            ? $"CẢNH BÁO NGHIÊM TRỌNG: Bạn đã rời khỏi màn hình làm bài {submission.TabDepartureCount} lần (đạt ngưỡng giới hạn 3 lần). Bài thi của bạn đã bị gắn cờ nghi vấn gian lận (FLAGGED_FOR_REVIEW) và sẽ được Mentor thẩm định sau khi nộp bài!"
+            : $"CẢNH BÁO LIÊM CHÍNH: Bạn đã rời khỏi màn hình làm bài {submission.TabDepartureCount}/3 lần. Nếu rời màn hình từ 3 lần trở lên, bài thi sẽ tự khóa và chuyển thẩm định!";
 
         var response = new LogTabDepartureResponseDto(
             SubmissionId: submission.SubmissionId,

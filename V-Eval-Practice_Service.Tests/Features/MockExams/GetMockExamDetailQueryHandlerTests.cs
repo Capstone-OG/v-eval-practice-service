@@ -75,4 +75,42 @@ public class GetMockExamDetailQueryHandlerTests
         result.Value.Answers[0].PassageContent.Should().Be("Ngữ liệu văn học");
         result.Value.Answers[1].QuestionId.Should().Be(q2);
     }
+
+    [Fact]
+    public async Task Handle_WhenTeacherDoesNotManageStudentClass_ReturnsForbidden()
+    {
+        var submissionId = Guid.NewGuid();
+        var studentId = Guid.NewGuid();
+        var teacherId = Guid.NewGuid();
+        var classId = Guid.NewGuid();
+
+        var submission = new ExamSubmission
+        {
+            SubmissionId = submissionId,
+            ExamId = Guid.NewGuid(),
+            StudentId = studentId,
+            EnrolledClassId = classId,
+            ExamType = "MOCK_EXAM",
+            Status = "COMPLETED"
+        };
+
+        var repoMock = new Mock<IMockExamRepository>();
+        repoMock.Setup(r => r.GetByIdWithDetailsAsync(submissionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(submission);
+        repoMock.Setup(r => r.CanTeacherAccessStudentAsync(teacherId, studentId, classId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+
+        var handler = new GetMockExamDetailQueryHandler(
+            repoMock.Object,
+            Mock.Of<IContentGrpcClient>(),
+            Mock.Of<IIdentityGrpcClient>(),
+            NullLogger<GetMockExamDetailQueryHandler>.Instance);
+
+        var result = await handler.Handle(
+            new GetMockExamDetailQuery(submissionId, RequestingUserId: teacherId, IsTeacherOnly: true),
+            CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error.Code.Should().Be("MockExam.Forbidden");
+    }
 }

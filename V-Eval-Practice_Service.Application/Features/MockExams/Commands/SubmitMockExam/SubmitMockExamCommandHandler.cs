@@ -192,13 +192,19 @@ public class SubmitMockExamCommandHandler : IRequestHandler<SubmitMockExamComman
         int totalQuestions = scoringKeys.Count;
         int totalScore = totalCorrect * 10; // Điểm số chuẩn hóa (120 câu * 10 = 1200 điểm)
 
-        // 4. Áp dụng quy tắc giám sát thi (Academic Integrity BR-20)
-        bool isFlagged = submission.IntegrityStatus == "FLAGGED_FOR_REVIEW" || submission.TabDepartureCount > 3;
+        // 4. Áp dụng quy tắc giám sát thi (Academic Integrity BR-20) — đồng bộ ngưỡng >= 3 lần với FE khóa bài
+        bool isFlagged = submission.IntegrityStatus == "FLAGGED_FOR_REVIEW" || submission.TabDepartureCount >= 3;
         submission.TotalQuestions = totalQuestions;
         submission.TotalCorrect = totalCorrect;
         submission.TotalScore = totalScore;
         submission.TotalTimeSpentSeconds = totalTimeSpent;
         submission.CompletedAt = DateTime.UtcNow;
+
+        var existingEnrollment = await _classEnrollmentRepository.GetEnrollmentByStudentIdAsync(submission.StudentId, cancellationToken);
+        if (!submission.EnrolledClassId.HasValue && existingEnrollment != null)
+        {
+            submission.EnrolledClassId = existingEnrollment.ClassId;
+        }
 
         if (isFlagged)
         {
@@ -250,7 +256,7 @@ public class SubmitMockExamCommandHandler : IRequestHandler<SubmitMockExamComman
                 mockExamsTaken: 1,
                 cancellationToken);
 
-            var enrollment = await _classEnrollmentRepository.GetEnrollmentByStudentIdAsync(submission.StudentId, cancellationToken);
+            var enrollment = existingEnrollment;
             Guid targetClassId = enrollment?.ClassId ?? Guid.Empty;
             if (targetClassId == Guid.Empty && skillGroups.Count > 0)
             {

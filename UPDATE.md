@@ -1,7 +1,12 @@
 # CẬP NHẬT TIẾN ĐỘ - V-EVAL PRACTICE SERVICE
 
-## [02/12/2026] - Tách Cơ Sở Dữ Liệu Supabase Riêng Cho Practice Service (`Database-per-Service`)
+## [03/12/2026] - Đồng Bộ Lớp Phụ Trách, Ngưỡng Vi Phạm `>= 3` & Phân Quyền Giáo Viên Xem Ảnh Webcam Thi Thử (`MockExams`)
 
-- **Chuyển sang Project Supabase độc lập ([appsettings.json](./V-Eval-Practice_Service.API/appsettings.json))**:
-  - Chuyển `ConnectionStrings:DefaultConnection` sang project Supabase riêng (`veval-practice-db`, Session Pooler cổng `5432`, giới hạn `Maximum Pool Size=15`) chứa 3 schema độc quyền `v_eval_practice`, `v_eval_enrollment`, `v_eval_outcome`.
-  - Đã migrate và đối chiếu **32/32 bảng** (`100%` khớp số dòng dữ liệu, ràng buộc và `19` chỉ mục).
+- **Gắn `EnrolledClassId` cho bài thi thử 120 câu ([StartMockExamCommandHandler.cs](./V-Eval-Practice_Service.Application/Features/MockExams/Commands/StartMockExam/StartMockExamCommandHandler.cs), [SubmitMockExamCommandHandler.cs](./V-Eval-Practice_Service.Application/Features/MockExams/Commands/SubmitMockExam/SubmitMockExamCommandHandler.cs))**:
+  - Tự động tra cứu `IClassEnrollmentRepository.GetEnrollmentByStudentIdAsync` để gán `EnrolledClassId` ngay khi khởi tạo, khôi phục phiên đang làm hoặc nộp bài `MOCK_EXAM`.
+- **Đồng bộ ngưỡng cảnh báo `TabDepartureCount >= 3` ([LogTabDepartureCommandHandler.cs](./V-Eval-Practice_Service.Application/Features/MockExams/Commands/LogTabDeparture/LogTabDepartureCommandHandler.cs), [SubmitMockExamCommandHandler.cs](./V-Eval-Practice_Service.Application/Features/MockExams/Commands/SubmitMockExam/SubmitMockExamCommandHandler.cs), [MockExamRepository.cs](./V-Eval-Practice_Service.Infrastructure/Persistence/Repositories/MockExamRepository.cs))**:
+  - Hạ ngưỡng cắm cờ `FLAGGED_FOR_REVIEW` / `UNDER_REVIEW` từ `> 3` xuống `>= 3` khớp với ngưỡng FE khóa bài ở lần rời tab thứ 3, đồng thời xét thêm ảnh `!FaceDetected`.
+- **API & Phân quyền Giáo viên xem ảnh webcam đúng học sinh phụ trách ([MockExamsController.cs](./V-Eval-Practice_Service.API/Controllers/MockExamsController.cs), [ApiControllerBase.cs](./V-Eval-Practice_Service.API/Controllers/Base/ApiControllerBase.cs), [MockExamAccessGuard.cs](./V-Eval-Practice_Service.Application/Features/MockExams/MockExamAccessGuard.cs), [GetTeacherMockSubmissionsQuery.cs](./V-Eval-Practice_Service.Application/Features/MockExams/Queries/GetTeacherMockSubmissions/GetTeacherMockSubmissionsQuery.cs), [GetMockExamSnapshotsQuery.cs](./V-Eval-Practice_Service.Application/Features/MockExams/Queries/GetMockExamSnapshots/GetMockExamSnapshotsQuery.cs))**:
+  - Bổ sung `GET /api/practice/mock-exams/teacher-submissions` (lấy toàn bộ bài thi thử kèm `SnapshotsCount` của lớp giáo viên phụ trách) và `GET /api/practice/mock-exams/{submissionId}/snapshots` (trả danh sách ảnh webcam giám sát).
+  - Kiểm tra quyền sở hữu lớp (`Classes.TeacherId` / `ClassSessions.TeacherId` + fallback `ClassEnrollments` cho bài cũ) trên các API xem chi tiết, xem ảnh, danh sách vi phạm và `MentorReview` (`403 Forbidden` nếu truy cập chéo lớp/chéo học sinh).
+- **Kiểm thử**: `dotnet test V-Eval-Practice_Service.Tests.csproj` đạt **63/63 Passed** (`0` Failed, `0` Skipped); `dotnet build V-Eval-Practice_Service.API.csproj` đạt **0 Warning(s), 0 Error(s)**.

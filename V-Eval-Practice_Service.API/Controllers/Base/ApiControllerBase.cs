@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Security.Claims;
 using V_Eval_Practice_Service.Application.Common.Models;
 
@@ -12,8 +13,59 @@ namespace V_Eval_Practice_Service.API.Controllers.Base;
 [ApiController]
 public abstract class ApiControllerBase : ControllerBase
 {
+    protected readonly record struct CallerContext(
+        Guid UserId,
+        bool IsStudentOnly,
+        bool IsTeacherOnly,
+        bool HasElevatedRole);
+
     private ISender? _mediator;
     protected ISender Mediator => _mediator ??= HttpContext.RequestServices.GetRequiredService<ISender>();
+
+    /// <summary>
+    /// Trích xuất ngữ cảnh định danh và vai trò người gọi từ Gateway Headers (X-User-Id, X-User-Role) hoặc JWT Claims.
+    /// </summary>
+    protected CallerContext ResolveCallerContext(Guid? explicitUserId = null)
+    {
+        var userId = ResolveUserId(explicitUserId);
+        var roles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (Request.Headers.TryGetValue("X-User-Role", out var roleHeader))
+        {
+            foreach (var raw in roleHeader)
+            {
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                foreach (var token in raw.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    roles.Add(token.Trim());
+                }
+            }
+        }
+
+        if (User != null)
+        {
+            foreach (var claim in User.FindAll(ClaimTypes.Role).Concat(User.FindAll("role")))
+            {
+                if (!string.IsNullOrWhiteSpace(claim.Value))
+                {
+                    roles.Add(claim.Value.Trim());
+                }
+            }
+        }
+
+        bool hasElevated = roles.Contains("ADMINISTRATOR")
+            || roles.Contains("ADMIN")
+            || roles.Contains("ACADEMIC_DIRECTOR")
+            || roles.Contains("ACADEMIC_MANAGER");
+        bool hasTeacher = roles.Contains("TEACHER") || roles.Contains("MENTOR");
+        bool hasStudent = roles.Contains("STUDENT");
+
+        return new CallerContext(
+            UserId: userId,
+            IsStudentOnly: hasStudent && !hasTeacher && !hasElevated,
+            IsTeacherOnly: hasTeacher && !hasElevated,
+            HasElevatedRole: hasElevated);
+    }
 
     /// <summary>
     /// Trích xuất định danh người dùng theo thứ tự ưu tiên:

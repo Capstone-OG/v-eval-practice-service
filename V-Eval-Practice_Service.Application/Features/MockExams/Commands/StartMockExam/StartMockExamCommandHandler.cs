@@ -17,15 +17,18 @@ public class StartMockExamCommandHandler : IRequestHandler<StartMockExamCommand,
 {
     private readonly IMockExamRepository _mockExamRepository;
     private readonly IContentGrpcClient _contentGrpcClient;
+    private readonly IClassEnrollmentRepository _classEnrollmentRepository;
     private readonly ILogger<StartMockExamCommandHandler> _logger;
 
     public StartMockExamCommandHandler(
         IMockExamRepository mockExamRepository,
         IContentGrpcClient contentGrpcClient,
+        IClassEnrollmentRepository classEnrollmentRepository,
         ILogger<StartMockExamCommandHandler> logger)
     {
         _mockExamRepository = mockExamRepository;
         _contentGrpcClient = contentGrpcClient;
+        _classEnrollmentRepository = classEnrollmentRepository;
         _logger = logger;
     }
 
@@ -88,16 +91,32 @@ public class StartMockExamCommandHandler : IRequestHandler<StartMockExamCommand,
                         $"Đề thi {request.ExamId} chưa có câu hỏi hợp lệ trong ngân hàng đề."));
         }
 
+        var activeEnrollment = await _classEnrollmentRepository.GetEnrollmentByStudentIdAsync(request.StudentId, cancellationToken);
+
         // Nếu đã có bài thi đang làm dở và chưa hết thời gian -> Cho phép tiếp tục làm tiếp
         if (existingActive != null)
         {
             var elapsedMinutes = (DateTime.UtcNow - existingActive.StartedAt).TotalMinutes;
             if (elapsedMinutes < durationMinutes)
             {
+                bool needsUpdate = false;
+
                 // Tự động đồng bộ nếu phiên cũ trước đó từng bị lưu lệch số câu
                 if (existingActive.TotalQuestions != questions.Count)
                 {
                     existingActive.TotalQuestions = questions.Count;
+                    needsUpdate = true;
+                }
+
+                // Bổ sung lớp phụ trách nếu phiên cũ chưa gắn EnrolledClassId
+                if (!existingActive.EnrolledClassId.HasValue && activeEnrollment != null)
+                {
+                    existingActive.EnrolledClassId = activeEnrollment.ClassId;
+                    needsUpdate = true;
+                }
+
+                if (needsUpdate)
+                {
                     await _mockExamRepository.UpdateAsync(existingActive, cancellationToken);
                     await _mockExamRepository.SaveChangesAsync(cancellationToken);
                 }
@@ -133,6 +152,7 @@ public class StartMockExamCommandHandler : IRequestHandler<StartMockExamCommand,
             StartedAt = DateTime.UtcNow,
             CompletedAt = DateTime.UtcNow.AddMinutes(durationMinutes),
             Status = "IN_PROGRESS",
+            EnrolledClassId = activeEnrollment?.ClassId,
             TabDepartureCount = 0,
             IntegrityStatus = "NORMAL",
             MentorVerdict = "PENDING"
