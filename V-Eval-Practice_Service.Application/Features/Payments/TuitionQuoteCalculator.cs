@@ -106,22 +106,22 @@ public static class TuitionQuoteCalculator
 
         if (orderedSkills.Count > 0 && hasBaseline)
         {
-            if (orderedSkills.Count >= totalSessions)
+            if (assessedSkills.Count >= totalSessions)
             {
-                // Phân phối tuần tự tất cả kỹ năng vào N = TotalSessions buổi học
+                // Phân phối tuần tự tập kỹ năng đã đo vào N = TotalSessions buổi học
                 var buckets = new List<CourseSkillAssessmentItem>[totalSessions];
                 for (int i = 0; i < totalSessions; i++) buckets[i] = new List<CourseSkillAssessmentItem>();
 
-                for (int idx = 0; idx < orderedSkills.Count; idx++)
+                for (int idx = 0; idx < assessedSkills.Count; idx++)
                 {
-                    int bucketIdx = Math.Min(totalSessions - 1, idx * totalSessions / orderedSkills.Count);
-                    buckets[bucketIdx].Add(orderedSkills[idx]);
+                    int bucketIdx = Math.Min(totalSessions - 1, idx * totalSessions / assessedSkills.Count);
+                    buckets[bucketIdx].Add(assessedSkills[idx]);
                 }
 
                 // Tập buổi S_remain (chưa dạy): miễn nếu tất cả kỹ năng đã đo trong buổi đều >= 85%
                 for (int b = passedSessions; b < totalSessions; b++)
                 {
-                    var assessedInBucket = buckets[b].Where(s => s.MasteryScore.HasValue).ToList();
+                    var assessedInBucket = buckets[b];
                     if (assessedInBucket.Count > 0 && assessedInBucket.All(s => s.MasteryScore!.Value >= exemptThreshold))
                     {
                         exemptSessions++;
@@ -139,7 +139,7 @@ public static class TuitionQuoteCalculator
                 for (int b = 0; b < passedSessions; b++)
                 {
                     var weakInBucket = buckets[b]
-                        .Where(s => s.MasteryScore.HasValue && s.MasteryScore!.Value < WeakSkillThreshold)
+                        .Where(s => s.MasteryScore!.Value < WeakSkillThreshold)
                         .ToList();
                     if (weakInBucket.Count > 0)
                     {
@@ -156,13 +156,14 @@ public static class TuitionQuoteCalculator
             }
             else
             {
-                // Ít kỹ năng hơn TotalSessions: quy đổi tỷ lệ tuyến tính từ tập đánh giá và khóa trần theo S_remain / S_passed
+                // Khi số kỹ năng đã đánh giá trực tiếp ít hơn TotalSessions (ví dụ bài đầu vào 30 câu đo ~15-25 dạng):
+                // Quy đổi tỷ lệ trực tiếp từ tập kỹ năng đã đo lên S_remain (miễn) và S_passed (bù).
                 int masteryCount = assessedSkills.Count(s => s.MasteryScore!.Value >= exemptThreshold);
                 int weakCount = assessedSkills.Count(s => s.MasteryScore!.Value < WeakSkillThreshold);
-                double denom = orderedSkills.Count;
+                double denom = assessedSkills.Count;
 
-                int rawExempt = (int)Math.Round(totalSessions * (masteryCount / denom), MidpointRounding.AwayFromZero);
-                int rawMakeup = (int)Math.Round(totalSessions * (weakCount / denom), MidpointRounding.AwayFromZero);
+                int rawExempt = (int)Math.Round(remainingSessions * (masteryCount / denom), MidpointRounding.AwayFromZero);
+                int rawMakeup = (int)Math.Round(passedSessions * (weakCount / denom), MidpointRounding.AwayFromZero);
 
                 exemptSessions = Math.Clamp(rawExempt, 0, remainingSessions);
                 makeupSessions = Math.Clamp(rawMakeup, 0, passedSessions);
@@ -245,6 +246,20 @@ public static class TuitionQuoteCalculator
             ExemptSkills: exemptList,
             MakeupSkills: makeupList,
             PlacementPreview: placementPreview);
+    }
+
+    public static double ResolveEffectiveDiagnosticMastery(
+        double heatmapPltValue,
+        string? lastAssessmentType,
+        double? directDiagnosticMastery)
+    {
+        if (directDiagnosticMastery.HasValue
+            && string.Equals(lastAssessmentType, "DIAGNOSTIC", StringComparison.OrdinalIgnoreCase))
+        {
+            return directDiagnosticMastery.Value;
+        }
+
+        return heatmapPltValue;
     }
 
     public static double EuclideanDistance(double[] a, double[] b)
