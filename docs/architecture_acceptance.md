@@ -1396,3 +1396,10 @@
   - Added `ClassPromotionRecommendations` table, periodic triggers after `SubmitMockExam` / `SubmitAnswer` (`> 80%`), and `GET /api/practice/classes/promotion-recommendations` + `POST /api/practice/classes/promotion-recommendations/{id}/review`.
 - **Supplementary Makeup Pricing (`50%` Unit Price)**: Updated `TuitionQuoteCalculator` and `TuitionQuoteResponseDto` (`MakeupUnitPrice`) so makeup sessions on elapsed weak topics (`Makeup_W70`) are billed at `50%` of `UnitPrice` (supplementary/video support), ensuring mid-cohort enrollments (`Đợt 1` `<= 30%`) are cleanly priced distinctly from fresh cohorts (`Đợt 2` `0%`).
 - **Verification**: Updated and ran unit tests in `TuitionQuoteAndFlow2Tests.cs`; `dotnet test V-Eval-Practice_Service.Tests.csproj` passed **73/73** tests (`0` failed, `0` skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` passed with **0 warnings and 0 errors**.
+
+
+---
+
+## [05/12/2026] - Mock Exam Passage Image URL Propagation (`StartMockExam`)
+
+- Added optional `PassageImageUrl = ""` property to `MockExamQuestionDto` (`StartMockExamDtos.cs`) and mapped `q.PassageImageUrl ?? string.Empty` inside `StartMockExamCommandHandler.cs` so cropped reading passage images stored in Content Service `ReadingPassages.image_url` are forwarded to the student mock exam room.

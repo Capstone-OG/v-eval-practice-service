@@ -71,7 +71,8 @@ public class StartMockExamCommandHandler : IRequestHandler<StartMockExamCommand,
                     SkillId: q.SkillId,
                     SkillName: q.SkillName,
                     PassageTitle: q.PassageTitle ?? string.Empty,
-                    PassageContent: q.PassageContent ?? string.Empty
+                    PassageContent: q.PassageContent ?? string.Empty,
+                    PassageImageUrl: q.PassageImageUrl ?? string.Empty
                 )).ToList();
             }
         }
