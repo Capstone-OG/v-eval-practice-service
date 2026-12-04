@@ -20,6 +20,7 @@ public class ProcessPayOsWebhookCommandHandler : IRequestHandler<ProcessPayOsWeb
     private readonly IPayOsPaymentService _payOsPaymentService;
     private readonly ISender _mediator;
     private readonly ILogger<ProcessPayOsWebhookCommandHandler> _logger;
+    private readonly ITuitionQuoteService? _tuitionQuoteService;
 
     public ProcessPayOsWebhookCommandHandler(
         IPaymentRepository paymentRepository,
@@ -27,7 +28,8 @@ public class ProcessPayOsWebhookCommandHandler : IRequestHandler<ProcessPayOsWeb
         IExamSubmissionRepository submissionRepository,
         IPayOsPaymentService payOsPaymentService,
         ISender mediator,
-        ILogger<ProcessPayOsWebhookCommandHandler> logger)
+        ILogger<ProcessPayOsWebhookCommandHandler> logger,
+        ITuitionQuoteService? tuitionQuoteService = null)
     {
         _paymentRepository = paymentRepository;
         _roadmapRepository = roadmapRepository;
@@ -35,6 +37,7 @@ public class ProcessPayOsWebhookCommandHandler : IRequestHandler<ProcessPayOsWeb
         _payOsPaymentService = payOsPaymentService;
         _mediator = mediator;
         _logger = logger;
+        _tuitionQuoteService = tuitionQuoteService;
     }
 
     public async Task<Result<bool>> Handle(ProcessPayOsWebhookCommand request, CancellationToken cancellationToken)
@@ -53,6 +56,7 @@ public class ProcessPayOsWebhookCommandHandler : IRequestHandler<ProcessPayOsWeb
         _logger.LogInformation("Webhook PayOS xác thực chữ ký thành công cho OrderCode: {OrderCode}", webhookData.OrderCode);
 
         Guid? activatedStudentId = null;
+        int? lockedTargetScore = null;
 
         // 2. Mở Transaction ACID để đảm bảo tính toàn vẹn tuyệt đối trên PostgreSQL
         await using var transaction = await _paymentRepository.BeginTransactionAsync(cancellationToken);
@@ -72,6 +76,17 @@ public class ProcessPayOsWebhookCommandHandler : IRequestHandler<ProcessPayOsWeb
                 return Result<bool>.Success(true);
             }
 
+            // Đối soát số tiền webhook khớp chính xác với Quote Snapshot đã khóa (chỉ check khi payment.Amount > 0)
+            if (payment.Amount > 0 && webhookData.Amount > 0 && Math.Abs(webhookData.Amount - (long)Math.Round(payment.Amount)) > 0)
+            {
+                _logger.LogWarning("Số tiền PayOS Webhook ({WebhookAmount}) không khớp Quote Snapshot ({ExpectedAmount}) cho OrderCode {OrderCode}",
+                    webhookData.Amount, payment.Amount, webhookData.OrderCode);
+                await transaction.RollbackAsync(cancellationToken);
+                return Result<bool>.Failure(Error.Validation(
+                    "PayOS.AmountMismatch",
+                    $"Số tiền thanh toán ({webhookData.Amount:N0} VNĐ) không khớp báo giá đã khóa ({payment.Amount:N0} VNĐ)."));
+            }
+
             payment.Status = "SUCCESS";
             payment.PaidAt = DateTime.UtcNow;
             payment.TransactionRef = webhookData.Reference;
@@ -88,8 +103,14 @@ public class ProcessPayOsWebhookCommandHandler : IRequestHandler<ProcessPayOsWeb
                 int durationWeeks = course?.DurationWeeks ?? 12;
                 registration.EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(durationWeeks * 7));
                 activatedStudentId = registration.StudentId;
+                lockedTargetScore = payment.TargetScore ?? registration.TargetScore;
 
-                var availableClass = await _paymentRepository.GetAvailableClassByCourseIdAsync(registration.CourseId, cancellationToken);
+                // Xếp lớp thông minh dựa trên Centroid lỗ hổng K-Means + giới hạn sĩ số & <= 30% tiến độ
+                Class? availableClass = _tuitionQuoteService != null
+                    ? await _tuitionQuoteService.SelectBestClassByKMeansAsync(registration.StudentId, registration.CourseId, cancellationToken)
+                    : null;
+                availableClass ??= await _paymentRepository.GetAvailableClassByCourseIdAsync(registration.CourseId, cancellationToken);
+
                 if (availableClass != null)
                 {
                     var enrollment = new ClassEnrollment
@@ -127,9 +148,21 @@ public class ProcessPayOsWebhookCommandHandler : IRequestHandler<ProcessPayOsWeb
             throw;
         }
 
-        // Sau khi commit thanh toán thành công: Tự động sinh Lộ trình cá nhân hóa THẬT từ kết quả Diagnostic (KHÔNG tạo 4 node Guid.NewGuid giả!)
+        // Sau khi commit thanh toán thành công: Đồng bộ TargetScore và tự động sinh Lộ trình cá nhân hóa THẬT từ kết quả Diagnostic (cắt tỉa phần đã vững >= 85%)
         if (activatedStudentId.HasValue)
         {
+            if (lockedTargetScore.HasValue && _tuitionQuoteService != null)
+            {
+                try
+                {
+                    await _tuitionQuoteService.SyncStudentTargetScoreAsync(activatedStudentId.Value, lockedTargetScore.Value, cancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Không thể đồng bộ TargetScore {TargetScore} sau khi thanh toán thành công.", lockedTargetScore.Value);
+                }
+            }
+
             try
             {
                 var existingRoadmap = await _roadmapRepository.GetActiveByStudentIdAsync(activatedStudentId.Value, cancellationToken);

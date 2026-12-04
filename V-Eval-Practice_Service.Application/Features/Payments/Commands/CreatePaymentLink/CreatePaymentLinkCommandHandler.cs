@@ -1,4 +1,5 @@
 using System;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
@@ -16,15 +17,18 @@ public class CreatePaymentLinkCommandHandler : IRequestHandler<CreatePaymentLink
     private readonly IPaymentRepository _paymentRepository;
     private readonly IPayOsPaymentService _payOsPaymentService;
     private readonly ILogger<CreatePaymentLinkCommandHandler> _logger;
+    private readonly ITuitionQuoteService? _tuitionQuoteService;
 
     public CreatePaymentLinkCommandHandler(
         IPaymentRepository paymentRepository,
         IPayOsPaymentService payOsPaymentService,
-        ILogger<CreatePaymentLinkCommandHandler> logger)
+        ILogger<CreatePaymentLinkCommandHandler> logger,
+        ITuitionQuoteService? tuitionQuoteService = null)
     {
         _paymentRepository = paymentRepository;
         _payOsPaymentService = payOsPaymentService;
         _logger = logger;
+        _tuitionQuoteService = tuitionQuoteService;
     }
 
     public async Task<Result<CreatePaymentLinkResponseDto>> Handle(
@@ -50,6 +54,33 @@ public class CreatePaymentLinkCommandHandler : IRequestHandler<CreatePaymentLink
                 Error.Conflict("Registration.AlreadyActive", $"Học sinh đã có đăng ký hoạt động cho khóa học {course.Name}."));
         }
 
+        // 2.5. Tính báo giá động theo đồ thị kỹ năng & kiểm tra cổng tuyển sinh 30%
+        TuitionQuoteResponseDto? quote = null;
+        if (_tuitionQuoteService != null)
+        {
+            quote = await _tuitionQuoteService.CalculateQuoteAsync(request.StudentId, request.CourseId, cancellationToken);
+            if (quote != null && quote.IsEnrollmentClosed)
+            {
+                return Result<CreatePaymentLinkResponseDto>.Failure(
+                    Error.Validation(
+                        "Course.EnrollmentClosed",
+                        quote.BlockReason ?? $"Khóa học {course.Name} đã vượt ngưỡng tiến độ tuyển sinh {quote.MaxEnrollmentProgressPct:0.#}%."));
+            }
+        }
+
+        decimal payableAmount = quote != null ? quote.FinalAmount : course.TuitionFee;
+        if (payableAmount <= 0)
+        {
+            return Result<CreatePaymentLinkResponseDto>.Failure(
+                Error.Validation(
+                    "Payment.ZeroAmount",
+                    "Học sinh đã đạt mức làm chủ miễn toàn bộ các buổi của khóa học, không cần tạo link thanh toán PayOS."));
+        }
+
+        int? normalizedTargetScore = request.TargetScore is >= 400 and <= 1200
+            ? request.TargetScore
+            : null;
+
         // 3. Tái sử dụng bản ghi PENDING_PAYMENT đang có (tránh lỗi trùng unique constraint uq_courseregistrations khi retry)
         var registration = await _paymentRepository.GetPendingRegistrationAsync(request.StudentId, request.CourseId, cancellationToken);
         if (registration == null)
@@ -61,10 +92,15 @@ public class CreatePaymentLinkCommandHandler : IRequestHandler<CreatePaymentLink
                 CourseId = request.CourseId,
                 TermId = request.TermId,
                 AttemptNo = Math.Max(1, nextAttemptNo),
+                TargetScore = normalizedTargetScore,
                 Status = "PENDING_PAYMENT",
                 RegisteredAt = DateTime.UtcNow
             };
             await _paymentRepository.AddRegistrationAsync(registration, cancellationToken);
+        }
+        else if (normalizedTargetScore.HasValue)
+        {
+            registration.TargetScore = normalizedTargetScore;
         }
 
         // 4. Sinh orderCode an toàn theo chuẩn JavaScript (< 9007199254740991)
@@ -78,13 +114,37 @@ public class CreatePaymentLinkCommandHandler : IRequestHandler<CreatePaymentLink
             description = description.Substring(0, 25);
         }
 
-        // 6. Tạo entity Payment
+        // 6. Tạo entity Payment kèm Quote Snapshot chống lệch tiền khi Webhook về
         var payment = new Payment
         {
             RegistrationId = registration.RegistrationId,
             ParentId = request.ParentId,
             PaymentType = "TUITION",
-            Amount = course.TuitionFee,
+            Amount = payableAmount,
+            UnitPrice = quote?.UnitPrice ?? (course.PricePerSession > 0 ? course.PricePerSession : null),
+            TotalSessions = quote?.TotalSessions ?? (course.TotalSessions > 0 ? course.TotalSessions : null),
+            CourseProgressPct = quote?.CourseProgressPct,
+            RemainingSessions = quote?.RemainingSessions,
+            ExemptSessions = quote?.ExemptSessions,
+            MakeupSessions = quote?.MakeupSessions,
+            PayableSessions = quote?.PayableSessions,
+            TargetScore = normalizedTargetScore,
+            QuoteBreakdownJson = quote != null ? JsonSerializer.Serialize(new
+            {
+                quote.CourseProgressPct,
+                quote.TotalSessions,
+                quote.PassedSessions,
+                quote.RemainingSessions,
+                quote.ExemptSessions,
+                quote.MakeupSessions,
+                quote.PayableSessions,
+                quote.UnitPrice,
+                quote.OriginalAmount,
+                quote.FinalAmount,
+                quote.ExemptSkills,
+                quote.MakeupSkills,
+                quote.PlacementPreview
+            }) : null,
             Method = "PAYOS",
             Status = "PENDING",
             OrderCode = orderCode,
@@ -96,7 +156,7 @@ public class CreatePaymentLinkCommandHandler : IRequestHandler<CreatePaymentLink
         {
             var payOsResult = await _payOsPaymentService.CreatePaymentLinkAsync(
                 orderCode,
-                course.TuitionFee,
+                payableAmount,
                 description,
                 request.ReturnUrl,
                 request.CancelUrl,
@@ -108,8 +168,8 @@ public class CreatePaymentLinkCommandHandler : IRequestHandler<CreatePaymentLink
             await _paymentRepository.AddPaymentAsync(payment, cancellationToken);
             await _paymentRepository.SaveChangesAsync(cancellationToken);
 
-            _logger.LogInformation("Tạo Payment Link PayOS thành công cho orderCode: {OrderCode}, CheckoutUrl: {Url}",
-                orderCode, payment.CheckoutUrl);
+            _logger.LogInformation("Tạo Payment Link PayOS thành công cho orderCode: {OrderCode}, Amount: {Amount}, PayableSessions: {Sessions}",
+                orderCode, payableAmount, quote?.PayableSessions);
 
             return Result<CreatePaymentLinkResponseDto>.Success(new CreatePaymentLinkResponseDto(
                 payment.PaymentId,
@@ -117,7 +177,11 @@ public class CreatePaymentLinkCommandHandler : IRequestHandler<CreatePaymentLink
                 registration.RegistrationId,
                 payment.Amount,
                 payment.CheckoutUrl ?? string.Empty,
-                payment.Status
+                payment.Status,
+                quote?.PayableSessions,
+                quote?.ExemptSessions,
+                quote?.MakeupSessions,
+                quote?.CourseProgressPct
             ));
         }
         catch (Exception ex)

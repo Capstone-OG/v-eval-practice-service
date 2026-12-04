@@ -30,13 +30,16 @@ public class ClassesController : ApiControllerBase
 {
     private readonly IScheduleService _scheduleService;
     private readonly IClassEnrollmentRepository _classEnrollmentRepository;
+    private readonly IClassPromotionService _classPromotionService;
 
     public ClassesController(
         IScheduleService scheduleService,
-        IClassEnrollmentRepository classEnrollmentRepository)
+        IClassEnrollmentRepository classEnrollmentRepository,
+        IClassPromotionService classPromotionService)
     {
         _scheduleService = scheduleService;
         _classEnrollmentRepository = classEnrollmentRepository;
+        _classPromotionService = classPromotionService;
     }
 
     /// <summary>
@@ -333,6 +336,52 @@ public class ClassesController : ApiControllerBase
     {
         var command = new ForceAggregateHeatmapCommand(classId);
         var result = await Mediator.Send(command);
+        return HandleResult(result);
+    }
+
+    /// <summary>
+    /// Lấy danh sách đề xuất chuyển lên nhóm/lớp Nâng cao (khi bài test định kỳ đạt làm chủ > 80%)
+    /// </summary>
+    [HttpGet("promotion-recommendations")]
+    [ProducesResponseType(typeof(IReadOnlyList<ClassPromotionRecommendationDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetPromotionRecommendations(
+        [FromQuery] Guid? campusId = null,
+        [FromQuery] Guid? teacherId = null,
+        [FromQuery] Guid? studentId = null,
+        [FromQuery] string? status = "PENDING",
+        CancellationToken ct = default)
+    {
+        var result = await _classPromotionService.GetRecommendationsAsync(campusId, teacherId, studentId, status, ct);
+        return HandleResult(result);
+    }
+
+    /// <summary>
+    /// Giảng viên / Quản lý cơ sở phê duyệt chuyển học sinh lên nhóm Nâng cao hoặc bỏ qua đề xuất
+    /// </summary>
+    [HttpPost("promotion-recommendations/{recommendationId:guid}/review")]
+    [ProducesResponseType(typeof(ClassPromotionRecommendationDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ReviewPromotionRecommendation(
+        Guid recommendationId,
+        [FromBody] ReviewPromotionRequestDto request,
+        CancellationToken ct = default)
+    {
+        Guid reviewerId = Guid.Empty;
+        if (Request.Headers.TryGetValue("X-User-Id", out var hVal) && Guid.TryParse(hVal, out var parsedHeader))
+        {
+            reviewerId = parsedHeader;
+        }
+        else
+        {
+            var claimVal = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+            if (!string.IsNullOrWhiteSpace(claimVal) && Guid.TryParse(claimVal, out var parsedClaim))
+            {
+                reviewerId = parsedClaim;
+            }
+        }
+
+        var result = await _classPromotionService.ReviewRecommendationAsync(recommendationId, reviewerId, request, ct);
         return HandleResult(result);
     }
 }

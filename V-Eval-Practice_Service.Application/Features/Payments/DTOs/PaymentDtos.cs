@@ -51,7 +51,67 @@ public record CreatePaymentLinkResponseDto(
     Guid RegistrationId,
     decimal Amount,
     string CheckoutUrl,
-    string Status
+    string Status,
+    int? PayableSessions = null,
+    int? ExemptSessions = null,
+    int? MakeupSessions = null,
+    decimal? CourseProgressPct = null
+);
+
+public record TuitionSkillItemDto(
+    Guid SkillId,
+    string SkillName,
+    string DomainCode,
+    double MasteryScore,
+    int SessionIndex
+);
+
+public record KMeansPlacementPreviewDto(
+    Guid? CandidateClassId,
+    string? CandidateClassName,
+    string DominantWeakDomainCode,
+    string DominantWeakDomainName,
+    string RecommendedTier,
+    string RecommendedTierLabel,
+    double DomainMasteryScore
+);
+
+public record SuggestedCourseDto(
+    Guid CourseId,
+    string Code,
+    string Name,
+    decimal ProgressPercent,
+    decimal TuitionFee,
+    int TotalSessions,
+    decimal PricePerSession
+);
+
+public record TuitionQuoteResponseDto(
+    Guid StudentId,
+    Guid CourseId,
+    string CourseCode,
+    string CourseName,
+    bool IsEnrollmentClosed,
+    string? BlockReason,
+    SuggestedCourseDto? SuggestedCourse,
+    decimal CourseProgressPct,
+    int TotalSessions,
+    int PassedSessions,
+    int RemainingSessions,
+    int ExemptSessions,
+    int MakeupSessions,
+    int PayableSessions,
+    decimal UnitPrice,
+    decimal OriginalAmount,
+    decimal DiscountAmount,
+    decimal FinalAmount,
+    decimal MaxEnrollmentProgressPct,
+    decimal ExemptMasteryThreshold,
+    bool HasDiagnosticBaseline,
+    int AssessedSkillCount,
+    IReadOnlyList<TuitionSkillItemDto> ExemptSkills,
+    IReadOnlyList<TuitionSkillItemDto> MakeupSkills,
+    KMeansPlacementPreviewDto? PlacementPreview
 );
 
 public record StudentPaymentItemDto(

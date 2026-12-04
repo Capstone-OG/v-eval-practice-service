@@ -47,9 +47,11 @@ public static class DependencyInjection
         services.AddScoped<Application.Common.Interfaces.Services.IClassHeatmapAggregatorService, Services.ClassHeatmapAggregatorService>();
         services.AddHostedService<BackgroundJobs.ClassHeatmapAggregationWorker>();
 
-        // Core Flow: Payment & Enrollment (PayOS VietQR)
+        // Core Flow: Payment & Enrollment (PayOS VietQR + Dynamic Tuition Quote + K-Means Promotion)
         services.AddScoped<IPaymentRepository, PaymentRepository>();
         services.AddScoped<Application.Common.Interfaces.Services.IPayOsPaymentService, Services.PayOsPaymentService>();
+        services.AddScoped<Application.Common.Interfaces.Services.ITuitionQuoteService, Services.TuitionQuoteService>();
+        services.AddScoped<Application.Common.Interfaces.Services.IClassPromotionService, Services.ClassPromotionService>();
 
         // Core Flow: Academic Terms, Courses, Class Schedules, Sessions & Attendance (Timetable Module)
         services.AddScoped<Application.Common.Interfaces.Services.IScheduleService, Services.ScheduleService>();

@@ -338,7 +338,11 @@ public class GenerateRoadmapCommandHandler : IRequestHandler<GenerateRoadmapComm
         }
 
         var roadmapId = Guid.NewGuid();
-        var prunedSkillIds = new HashSet<Guid>(); // Không cắt bỏ phổ kiến thức Lớp 10-12
+        var prunedSkillIds = measuredPltBySkill
+            .Where(kv => assessmentStatusBySkill.GetValueOrDefault(kv.Key) == "MASTERED" && kv.Value >= 0.85)
+            .Select(kv => kv.Key)
+            .ToHashSet();
+
         var nodes = _milestoneBinder.BindMilestones(
             roadmapId,
             orderedSkillIds,
@@ -346,11 +350,19 @@ public class GenerateRoadmapCommandHandler : IRequestHandler<GenerateRoadmapComm
             prunedSkillIds
         );
 
-        // Giữ chặng #1 là IN_PROGRESS (ưu tiên học ngay), các chặng còn lại ở trạng thái UNLOCKED để học sinh học liền mạch từ đầu đến cuối
+        // Chặng đã vững >= 85% được đánh dấu IsPruned = true và Status = "COMPLETED" (đảm bảo CHECK PostgreSQL LOCKED/UNLOCKED/COMPLETED),
+        // các chặng còn lại mở khóa tuần tự để học sinh học liền mạch từ đầu đến cuối
         var nowUtc = DateTime.UtcNow;
         foreach (var node in nodes)
         {
-            if (node.Status == "LOCKED")
+            if (node.IsPruned)
+            {
+                node.Status = "COMPLETED";
+                node.IsQuizPassed = true;
+                node.CompletedAt = nowUtc;
+                node.UnlockedAt ??= nowUtc;
+            }
+            else if (node.Status == "LOCKED")
             {
                 node.Status = "UNLOCKED";
                 node.UnlockedAt = nowUtc;
@@ -368,9 +380,11 @@ public class GenerateRoadmapCommandHandler : IRequestHandler<GenerateRoadmapComm
             DiagnosticSubmissionId = request.DiagnosticSubmissionId,
             TargetScore = targetScore,
             TotalMilestones = nodes.Count,
-            CompletedMilestones = 0,
-            IsPruned = false,
-            PrunedReason = null,
+            CompletedMilestones = nodes.Count(n => n.Status == "COMPLETED"),
+            IsPruned = prunedSkillIds.Count > 0,
+            PrunedReason = prunedSkillIds.Count > 0
+                ? $"Đã lược bỏ {prunedSkillIds.Count} chuyên đề đạt mức làm chủ >= 85% theo kết quả kiểm tra năng lực."
+                : null,
             Status = resolvedStatus,
             CreatedAt = nowUtc,
             UpdatedAt = nowUtc,

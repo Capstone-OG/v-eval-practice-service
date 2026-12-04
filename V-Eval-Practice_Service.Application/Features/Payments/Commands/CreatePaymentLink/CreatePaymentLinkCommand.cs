@@ -11,6 +11,7 @@ public record CreatePaymentLinkCommand(
     Guid CourseId,
     string ReturnUrl,
     string CancelUrl,
-    Guid? TermId = null
+    Guid? TermId = null,
+    int? TargetScore = null
 ) : IRequest<Result<CreatePaymentLinkResponseDto>>;
 

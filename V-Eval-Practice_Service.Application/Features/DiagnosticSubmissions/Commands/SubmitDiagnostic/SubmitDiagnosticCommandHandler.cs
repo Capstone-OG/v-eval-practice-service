@@ -492,13 +492,13 @@ public class SubmitDiagnosticCommandHandler : IRequestHandler<SubmitDiagnosticCo
                 priorsBySkillKey[skGuid] = Math.Clamp(sp.PL0, 0.05, 0.98);
             }
         }
-        else
+
+        // Luôn ưu tiên tỷ lệ trả lời đúng đo trực tiếp cho các kỹ năng có trong bài thi đầu vào
+        // để đồng bộ 100% giữa màn hình Kết quả chi tiết, Heatmap, Báo giá học phí & Lược bỏ Roadmap.
+        foreach (var sb in skillBreakdowns)
         {
-            foreach (var sb in skillBreakdowns)
-            {
-                var skGuid = ToSkillGuid(sb.SkillId);
-                priorsBySkillKey[skGuid] = Math.Clamp(sb.AccuracyPercentage / 100.0, 0.05, 0.98);
-            }
+            var skGuid = ToSkillGuid(sb.SkillId);
+            priorsBySkillKey[skGuid] = Math.Round(Math.Clamp(sb.AccuracyPercentage / 100.0, 0.05, 0.98), 4);
         }
 
         if (priorsBySkillKey.Count > 0)
