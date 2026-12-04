@@ -1,5 +1,12 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - PRACTICE SERVICE
 
+## [05/12/2026] - Ánh Xạ `PassageImageUrl` Trong Phiên Thi Thử V-ACT (`StartMockExam`)
+
+- **Truyền Ảnh Ngữ Liệu Cắt Từ Đề Sang Phòng Thi Thử ([`StartMockExamDtos.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/DTOs/StartMockExamDtos.cs), [`StartMockExamCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/Commands/StartMockExam/StartMockExamCommandHandler.cs))**:
+  - Thêm thuộc tính `PassageImageUrl = ""` vào `MockExamQuestionDto` và truyền trực tiếp `q.PassageImageUrl ?? string.Empty` từ Content gRPC trong `StartMockExamCommandHandler`.
+
+---
+
 ## [04/12/2026] - Triển Khai Luồng 2: Báo Giá Học Phí Cá Nhân Hóa PayOS, Ngưỡng Đóng Cổng 30%, Xếp Lớp K-Means & Đề Xuất Nâng Nhóm > 80%
 
 - **Cập Nhật Schema & Entities ([`SQL.sql`](../../../docs/SQL/SQL.sql), [`Course.cs`](../V-Eval-Practice_Service.Domain/Entities/Course.cs), [`CourseRegistration.cs`](../V-Eval-Practice_Service.Domain/Entities/CourseRegistration.cs), [`Payment.cs`](../V-Eval-Practice_Service.Domain/Entities/Payment.cs), [`ClassPromotionRecommendation.cs`](../V-Eval-Practice_Service.Domain/Entities/ClassPromotionRecommendation.cs), [`PracticeDbContext.cs`](../V-Eval-Practice_Service.Infrastructure/Persistence/PracticeDbContext.cs), [`PracticeFlow2SchemaEnsurer.cs`](../V-Eval-Practice_Service.Infrastructure/Persistence/PracticeFlow2SchemaEnsurer.cs))**:
