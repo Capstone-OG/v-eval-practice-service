@@ -74,6 +74,18 @@ public static class PracticeFlow2SchemaEnsurer
                     ON v_eval_practice."ClassPromotionRecommendations"("student_id", "status");
                 CREATE INDEX IF NOT EXISTS "idx_classpromotionrecommendations_class_status"
                     ON v_eval_practice."ClassPromotionRecommendations"("current_class_id", "status");
+
+                INSERT INTO v_eval_enrollment."Courses"
+                    ("campus_id", "code", "name", "plan_type", "duration_weeks", "tuition_fee", "total_sessions", "price_per_session", "max_enrollment_progress_pct", "exempt_mastery_threshold", "progress_override_pct", "max_class_size", "is_active")
+                SELECT '3fa85f64-5717-4562-b3fc-2c963f66afa6'::uuid, 'DGNL-THANG7-TD', 'Khóa Luyện thi ĐGNL Tháng 7 (Thủ Đức)', 'STANDARD', 14, 12000000.00, 40, 300000.00, 30.00, 0.85, 80.00, 15, true
+                WHERE EXISTS (SELECT 1 FROM v_eval_enrollment."Courses" WHERE "campus_id" = '3fa85f64-5717-4562-b3fc-2c963f66afa6'::uuid)
+                ON CONFLICT ("code") DO NOTHING;
+
+                INSERT INTO v_eval_enrollment."Courses"
+                    ("campus_id", "code", "name", "plan_type", "duration_weeks", "tuition_fee", "total_sessions", "price_per_session", "max_enrollment_progress_pct", "exempt_mastery_threshold", "progress_override_pct", "max_class_size", "is_active")
+                SELECT '4ba85f64-5717-4562-b3fc-2c963f66afa7'::uuid, 'DGNL-THANG7-Q10', 'Khóa Luyện thi ĐGNL Tháng 7 (Quận 10)', 'STANDARD', 14, 12000000.00, 40, 300000.00, 30.00, 0.85, 80.00, 15, true
+                WHERE EXISTS (SELECT 1 FROM v_eval_enrollment."Courses" WHERE "campus_id" = '4ba85f64-5717-4562-b3fc-2c963f66afa7'::uuid)
+                ON CONFLICT ("code") DO NOTHING;
                 """;
 
             await context.Database.ExecuteSqlRawAsync(ddl, ct);

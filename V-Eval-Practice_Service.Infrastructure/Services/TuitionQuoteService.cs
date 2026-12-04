@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
@@ -24,17 +26,20 @@ public class TuitionQuoteService : ITuitionQuoteService
 {
     private readonly PracticeDbContext _context;
     private readonly ILearningProfileRepository _learningProfileRepository;
+    private readonly IClassHeatmapRepository _heatmapRepository;
     private readonly IContentGrpcClient _contentGrpcClient;
     private readonly ILogger<TuitionQuoteService> _logger;
 
     public TuitionQuoteService(
         PracticeDbContext context,
         ILearningProfileRepository learningProfileRepository,
+        IClassHeatmapRepository heatmapRepository,
         IContentGrpcClient contentGrpcClient,
         ILogger<TuitionQuoteService> logger)
     {
         _context = context;
         _learningProfileRepository = learningProfileRepository;
+        _heatmapRepository = heatmapRepository;
         _contentGrpcClient = contentGrpcClient;
         _logger = logger;
     }
@@ -75,8 +80,9 @@ public class TuitionQuoteService : ITuitionQuoteService
             return quote;
         }
 
-        // Tìm khóa học gần nhất cùng cơ sở còn mở cổng (<= ngưỡng 30%) để gợi ý
+        // Tìm khóa học còn mở cổng (ưu tiên khóa mới tiến độ thấp nhất cùng cơ sở <= ngưỡng 30%) để gợi ý
         SuggestedCourseDto? suggested = null;
+        var openCandidates = new List<(Course Course, decimal Pct, decimal MaxPct)>();
         foreach (var alt in campusCourses.Where(c => c.CourseId != course.CourseId))
         {
             metricsMap.TryGetValue(alt.CourseId, out var altMetrics);
@@ -84,13 +90,18 @@ public class TuitionQuoteService : ITuitionQuoteService
             decimal altMax = alt.MaxEnrollmentProgressPct > 0 ? alt.MaxEnrollmentProgressPct : TuitionQuoteCalculator.DefaultMaxEnrollmentProgressPct;
             if (altPct <= altMax)
             {
-                int altSessions = alt.TotalSessions > 0 ? alt.TotalSessions : 40;
-                decimal altUnit = alt.PricePerSession > 0
-                    ? alt.PricePerSession
-                    : (altSessions > 0 ? Math.Round(alt.TuitionFee / altSessions, 0) : 300000m);
-                suggested = new SuggestedCourseDto(alt.CourseId, alt.Code, alt.Name, altPct, alt.TuitionFee, altSessions, altUnit);
-                break;
+                openCandidates.Add((alt, altPct, altMax));
             }
+        }
+        var bestAlt = openCandidates.OrderBy(x => x.Pct).ThenBy(x => x.Course.Code).FirstOrDefault();
+        if (bestAlt.Course != null)
+        {
+            var alt = bestAlt.Course;
+            int altSessions = alt.TotalSessions > 0 ? alt.TotalSessions : 40;
+            decimal altUnit = alt.PricePerSession > 0
+                ? alt.PricePerSession
+                : (altSessions > 0 ? Math.Round(alt.TuitionFee / altSessions, 0) : 300000m);
+            suggested = new SuggestedCourseDto(alt.CourseId, alt.Code, alt.Name, bestAlt.Pct, alt.TuitionFee, altSessions, altUnit);
         }
 
         return quote with { SuggestedCourse = suggested };
@@ -133,10 +144,14 @@ public class TuitionQuoteService : ITuitionQuoteService
             SuggestedCourseDto? suggested = null;
             if (progressByCourse[c.CourseId] > maxPct)
             {
-                var alt = courses.FirstOrDefault(other =>
-                    other.CourseId != c.CourseId
-                    && other.CampusId == c.CampusId
-                    && progressByCourse[other.CourseId] <= (other.MaxEnrollmentProgressPct > 0 ? other.MaxEnrollmentProgressPct : TuitionQuoteCalculator.DefaultMaxEnrollmentProgressPct));
+                var alt = courses
+                    .Where(other =>
+                        other.CourseId != c.CourseId
+                        && other.CampusId == c.CampusId
+                        && progressByCourse[other.CourseId] <= (other.MaxEnrollmentProgressPct > 0 ? other.MaxEnrollmentProgressPct : TuitionQuoteCalculator.DefaultMaxEnrollmentProgressPct))
+                    .OrderBy(other => progressByCourse[other.CourseId])
+                    .ThenBy(other => other.Code)
+                    .FirstOrDefault();
                 if (alt != null)
                 {
                     int altSessions = alt.TotalSessions > 0 ? alt.TotalSessions : 40;
@@ -284,26 +299,40 @@ public class TuitionQuoteService : ITuitionQuoteService
         Guid studentId,
         CancellationToken ct)
     {
-        var profiles = await _learningProfileRepository.GetByStudentIdAsync(studentId, ct);
-        var masteryBySkill = profiles.ToDictionary(p => p.SkillId, p => p.MasteryScore);
+        // Ưu tiên dữ liệu kỹ năng đo trực tiếp từ bài thi (Diagnostic / Mock / Quiz) trong ClassSkillHeatmaps
+        // và đối chiếu lại độ chính xác trực tiếp cho các ô có nguồn "DIAGNOSTIC" để đồng bộ kết quả bài làm thực tế.
+        var heatmapCells = await _heatmapRepository.GetHeatmapsByStudentIdAsync(studentId, ct);
+        var directBySkill = heatmapCells
+            .GroupBy(c => c.SkillId)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.UpdatedAt).First());
 
-        // Nếu chưa có LearningProfiles thì fallback đọc độ chính xác bài Diagnostic COMPLETED gần nhất
-        if (masteryBySkill.Count == 0)
+        var directDiagBySkill = await LoadLatestDirectDiagnosticMasteryAsync(studentId, ct);
+
+        var masteryBySkill = new Dictionary<Guid, double>();
+        if (directBySkill.Count > 0)
         {
-            var latestDiag = await _context.ExamSubmissions.AsNoTracking()
-                .Where(s => s.StudentId == studentId && s.ExamType == "DIAGNOSTIC" && s.Status == "COMPLETED")
-                .OrderByDescending(s => s.CompletedAt)
-                .FirstOrDefaultAsync(ct);
-            if (latestDiag != null)
+            foreach (var kv in directBySkill)
             {
-                // Bổ sung thông tin làm nền tảng đánh giá nếu cần qua bảng answers
-                var answers = await _context.SubmissionAnswers.AsNoTracking()
-                    .Where(a => a.SubmissionId == latestDiag.SubmissionId)
-                    .ToListAsync(ct);
-                if (answers.Count > 0 && latestDiag.TotalQuestions > 0)
-                {
-                    _logger.LogDebug("Student {StudentId} has diagnostic submission {SubId} without priors.", studentId, latestDiag.SubmissionId);
-                }
+                double? diagScore = directDiagBySkill.TryGetValue(kv.Key, out var dScore) ? dScore : null;
+                masteryBySkill[kv.Key] = TuitionQuoteCalculator.ResolveEffectiveDiagnosticMastery(
+                    kv.Value.PltValue,
+                    kv.Value.LastAssessmentType,
+                    diagScore);
+            }
+        }
+        else if (directDiagBySkill.Count > 0)
+        {
+            foreach (var kv in directDiagBySkill)
+            {
+                masteryBySkill[kv.Key] = kv.Value;
+            }
+        }
+        else
+        {
+            var profiles = await _learningProfileRepository.GetByStudentIdAsync(studentId, ct);
+            foreach (var p in profiles)
+            {
+                masteryBySkill[p.SkillId] = p.MasteryScore;
             }
         }
 
@@ -318,15 +347,48 @@ public class TuitionQuoteService : ITuitionQuoteService
             skillsTree = Array.Empty<SkillTreeNodeDto>();
         }
 
-        var orderedSkills = skillsTree
-            .Select(s => new CourseSkillAssessmentItem(
-                s.SkillId,
-                s.Name,
-                s.DomainCode,
-                masteryBySkill.TryGetValue(s.SkillId, out var m) ? m : null))
+        // Lọc node lá PATTERN (nếu cây có phân tầng) và sắp xếp chuẩn theo chương trình thay vì UUID ngẫu nhiên
+        var curriculumNodes = skillsTree.Any(s => string.Equals(s.Level, "PATTERN", StringComparison.OrdinalIgnoreCase))
+            ? skillsTree.Where(s => string.Equals(s.Level, "PATTERN", StringComparison.OrdinalIgnoreCase))
+            : skillsTree;
+
+        var orderedNodes = curriculumNodes
+            .OrderBy(s => s.DomainCode, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(s => s.ChapterName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(s => s.LessonName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        if (orderedSkills.Count == 0 && masteryBySkill.Count > 0)
+        var orderedSkills = new List<CourseSkillAssessmentItem>();
+        var seenSkillIds = new HashSet<Guid>();
+
+        foreach (var node in orderedNodes)
+        {
+            if (masteryBySkill.TryGetValue(node.SkillId, out var mastery))
+            {
+                seenSkillIds.Add(node.SkillId);
+                orderedSkills.Add(new CourseSkillAssessmentItem(
+                    node.SkillId,
+                    node.Name,
+                    node.DomainCode,
+                    mastery));
+            }
+        }
+
+        // Bảo toàn các kỹ năng đã đo nếu SkillId chưa có mặt trong cây PATTERN hiện hành
+        if (directBySkill.Count > 0 || directDiagBySkill.Count > 0)
+        {
+            foreach (var kv in masteryBySkill.Where(kv => !seenSkillIds.Contains(kv.Key)).OrderBy(kv => kv.Key))
+            {
+                directBySkill.TryGetValue(kv.Key, out var cell);
+                orderedSkills.Add(new CourseSkillAssessmentItem(
+                    kv.Key,
+                    cell != null && !string.IsNullOrWhiteSpace(cell.SkillName) ? cell.SkillName : "Kỹ năng chuyên đề",
+                    cell != null && !string.IsNullOrWhiteSpace(cell.DomainCode) ? cell.DomainCode : StudentKMeansClusterer.CodeMath,
+                    kv.Value));
+            }
+        }
+        else if (orderedSkills.Count == 0 && masteryBySkill.Count > 0)
         {
             orderedSkills = masteryBySkill
                 .OrderBy(kv => kv.Key)
@@ -336,6 +398,72 @@ public class TuitionQuoteService : ITuitionQuoteService
 
         var vector = ComputeVectorFromSkills(orderedSkills);
         return (orderedSkills, vector);
+    }
+
+    private async Task<Dictionary<Guid, double>> LoadLatestDirectDiagnosticMasteryAsync(
+        Guid studentId,
+        CancellationToken ct)
+    {
+        var result = new Dictionary<Guid, double>();
+        var latestDiag = await _context.ExamSubmissions.AsNoTracking()
+            .Include(s => s.Answers)
+            .Where(s => s.StudentId == studentId && s.ExamType == "DIAGNOSTIC" && s.Status == "COMPLETED")
+            .OrderByDescending(s => s.CompletedAt)
+            .FirstOrDefaultAsync(ct);
+
+        if (latestDiag == null || latestDiag.Answers.Count == 0)
+        {
+            return result;
+        }
+
+        IReadOnlyDictionary<Guid, ExamQuestionKeyDto> answerKeys;
+        try
+        {
+            answerKeys = await _contentGrpcClient.GetExamAnswerKeysAsync(latestDiag.ExamId, ct);
+        }
+        catch
+        {
+            return result;
+        }
+
+        if (answerKeys.Count == 0)
+        {
+            return result;
+        }
+
+        var orderedKeys = answerKeys.Values.OrderBy(k => k.QuestionOrder).ToList();
+        var stats = new Dictionary<Guid, (int Total, int Correct)>();
+        int idx = 0;
+
+        foreach (var ans in latestDiag.Answers)
+        {
+            if (!answerKeys.TryGetValue(ans.QuestionId, out var key))
+            {
+                key = idx < orderedKeys.Count ? orderedKeys[idx] : null;
+            }
+            idx++;
+            if (key == null || string.IsNullOrWhiteSpace(key.SkillId)) continue;
+
+            var skGuid = ToSkillGuid(key.SkillId);
+            stats.TryGetValue(skGuid, out var cur);
+            stats[skGuid] = (cur.Total + 1, cur.Correct + (ans.IsCorrect ? 1 : 0));
+        }
+
+        foreach (var kv in stats)
+        {
+            if (kv.Value.Total <= 0) continue;
+            double acc = kv.Value.Correct / (double)kv.Value.Total;
+            result[kv.Key] = Math.Round(Math.Clamp(acc, 0.05, 0.98), 4);
+        }
+
+        return result;
+    }
+
+    private static Guid ToSkillGuid(string rawSkillId)
+    {
+        if (Guid.TryParse(rawSkillId.Trim(), out var parsed)) return parsed;
+        var bytes = MD5.HashData(Encoding.UTF8.GetBytes($"skill:{rawSkillId.Trim()}"));
+        return new Guid(bytes);
     }
 
     private sealed record ClassSessionStat(Guid ClassId, int Completed, int Total);

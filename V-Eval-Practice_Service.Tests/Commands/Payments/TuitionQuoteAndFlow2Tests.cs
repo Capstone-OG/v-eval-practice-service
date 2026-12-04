@@ -154,6 +154,72 @@ public class TuitionQuoteAndFlow2Tests
     }
 
     [Fact]
+    public void Calculate_Diagnostic20SkillsWith5MasteredAmongUnassessedTree_ShouldProportionallyExemptAndMakeup()
+    {
+        // Thực tế sau bài 30 câu: chỉ đo trực tiếp 20 dạng bài (5 dạng đạt 98%, 15 dạng đạt 5%),
+        // xen kẽ thêm các kỹ năng chưa đo trong cây khung chương trình.
+        var course = new Course
+        {
+            CourseId = Guid.NewGuid(),
+            Code = "KHOA_THUC_TE",
+            Name = "Luyện thi ĐGNL",
+            TotalSessions = 40,
+            PricePerSession = 300000m,
+            TuitionFee = 12000000m,
+            MaxEnrollmentProgressPct = 30.00m,
+            ExemptMasteryThreshold = 0.85m,
+            IsActive = true
+        };
+
+        var skills = new List<CourseSkillAssessmentItem>();
+        for (int i = 0; i < 5; i++)
+            skills.Add(new CourseSkillAssessmentItem(Guid.NewGuid(), $"Mastered {i + 1}", StudentKMeansClusterer.CodeLang, 0.98));
+        for (int i = 0; i < 15; i++)
+            skills.Add(new CourseSkillAssessmentItem(Guid.NewGuid(), $"Weak {i + 1}", StudentKMeansClusterer.CodeMath, 0.05));
+        for (int i = 0; i < 60; i++)
+            skills.Add(new CourseSkillAssessmentItem(Guid.NewGuid(), $"Unassessed {i + 1}", StudentKMeansClusterer.CodeNatSci, null));
+
+        // 1. Khóa mới 0% (40 buổi còn lại): miễn 40 * (5/20) = 10 buổi -> đóng 30 buổi = 9.000.000đ
+        var freshQuote = TuitionQuoteCalculator.Calculate(
+            Guid.NewGuid(),
+            course,
+            new CourseProgressMetrics(0, 40, null, null, DateOnly.FromDateTime(DateTime.UtcNow)),
+            skills);
+
+        freshQuote.ExemptSessions.Should().Be(10);
+        freshQuote.MakeupSessions.Should().Be(0);
+        freshQuote.PayableSessions.Should().Be(30);
+        freshQuote.FinalAmount.Should().Be(9000000m);
+        freshQuote.ExemptSkills.Should().HaveCount(5);
+
+        // 2. Khóa đang học 30% (12 buổi đã qua, 28 buổi còn lại): miễn Round(28 * 5/20) = 7, bù Round(12 * 15/20) = 9 -> đóng 30 buổi = 9.000.000đ
+        var midQuote = TuitionQuoteCalculator.Calculate(
+            Guid.NewGuid(),
+            course,
+            new CourseProgressMetrics(12, 40, null, null, DateOnly.FromDateTime(DateTime.UtcNow)),
+            skills);
+
+        midQuote.PassedSessions.Should().Be(12);
+        midQuote.RemainingSessions.Should().Be(28);
+        midQuote.ExemptSessions.Should().Be(7);
+        midQuote.MakeupSessions.Should().Be(9);
+        midQuote.PayableSessions.Should().Be(30);
+        midQuote.FinalAmount.Should().Be(9000000m);
+        midQuote.ExemptSkills.Should().HaveCount(5);
+    }
+
+    [Fact]
+    public void ResolveEffectiveDiagnosticMastery_WhenDiagnosticHeatmapShrunk_ShouldUseDirectAccuracyWhilePreservingQuizUpdates()
+    {
+        TuitionQuoteCalculator.ResolveEffectiveDiagnosticMastery(0.2017, "DIAGNOSTIC", 0.98)
+            .Should().Be(0.98);
+        TuitionQuoteCalculator.ResolveEffectiveDiagnosticMastery(0.3084, "DIAGNOSTIC", 0.05)
+            .Should().Be(0.05);
+        TuitionQuoteCalculator.ResolveEffectiveDiagnosticMastery(0.91, "ADAPTIVE_QUIZ", 0.05)
+            .Should().Be(0.91);
+    }
+
+    [Fact]
     public async Task CreatePaymentLink_WhenCourseOver30Percent_ShouldRejectEnrollmentClosed()
     {
         var paymentRepoMock = new Mock<IPaymentRepository>();
