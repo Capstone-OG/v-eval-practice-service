@@ -139,6 +139,7 @@ public class CreatePaymentLinkCommandHandler : IRequestHandler<CreatePaymentLink
                 quote.MakeupSessions,
                 quote.PayableSessions,
                 quote.UnitPrice,
+                quote.MakeupUnitPrice,
                 quote.OriginalAmount,
                 quote.FinalAmount,
                 quote.ExemptSkills,

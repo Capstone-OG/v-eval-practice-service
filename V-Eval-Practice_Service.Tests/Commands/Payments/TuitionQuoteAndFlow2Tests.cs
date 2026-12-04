@@ -110,9 +110,9 @@ public class TuitionQuoteAndFlow2Tests
     public void Calculate_MidCourseJoinAt20Percent_ShouldNotDoubleSubtractPassedSessionsAndShouldAddMakeup()
     {
         // Lớp đã chạy 8/40 buổi (20% <= 30% nên vẫn cho phép ghép ngang).
-        // Buổi 1..8 (S_passed): em vững 5 buổi (>=0.85) và hổng 3 buổi (<0.70) => Makeup = 3 (KHÔNG trừ 5 buổi này lần nữa!).
+        // Buổi 1..8 (S_passed): em vững 5 buổi (>=0.85) và hổng 3 buổi (<0.70) => Makeup = 3 (50% đơn giá = 150k/buổi).
         // Buổi 9..40 (S_remain = 32): em vững 6 buổi (>=0.85) => Exempt = 6.
-        // Kết quả phải đóng = (32 - 6) + 3 = 29 buổi * 300k = 8,700,000đ.
+        // Kết quả phải đóng = (32 - 6) * 300k + 3 * 150k = 7,800,000 + 450,000 = 8,250,000đ.
         var course = new Course
         {
             CourseId = Guid.NewGuid(),
@@ -150,7 +150,8 @@ public class TuitionQuoteAndFlow2Tests
         quote.ExemptSessions.Should().Be(6);
         quote.MakeupSessions.Should().Be(3);
         quote.PayableSessions.Should().Be(29);
-        quote.FinalAmount.Should().Be(8700000m);
+        quote.MakeupUnitPrice.Should().Be(150000m);
+        quote.FinalAmount.Should().Be(8250000m);
     }
 
     [Fact]
@@ -192,7 +193,8 @@ public class TuitionQuoteAndFlow2Tests
         freshQuote.FinalAmount.Should().Be(9000000m);
         freshQuote.ExemptSkills.Should().HaveCount(5);
 
-        // 2. Khóa đang học 30% (12 buổi đã qua, 28 buổi còn lại): miễn Round(28 * 5/20) = 7, bù Round(12 * 15/20) = 9 -> đóng 30 buổi = 9.000.000đ
+        // 2. Khóa đang học 30% (12 buổi đã qua, 28 buổi còn lại): miễn Round(28 * 5/20) = 7, bù Round(12 * 15/20) = 9
+        // => 21 buổi chính * 300k + 9 buổi bù * 150k = 6.300.000 + 1.350.000 = 7.650.000đ (khác hẳn 9.000.000đ của Đợt 2).
         var midQuote = TuitionQuoteCalculator.Calculate(
             Guid.NewGuid(),
             course,
@@ -204,7 +206,9 @@ public class TuitionQuoteAndFlow2Tests
         midQuote.ExemptSessions.Should().Be(7);
         midQuote.MakeupSessions.Should().Be(9);
         midQuote.PayableSessions.Should().Be(30);
-        midQuote.FinalAmount.Should().Be(9000000m);
+        midQuote.MakeupUnitPrice.Should().Be(150000m);
+        midQuote.FinalAmount.Should().Be(7650000m);
+        midQuote.DiscountAmount.Should().Be(4350000m);
         midQuote.ExemptSkills.Should().HaveCount(5);
     }
 
