@@ -25,6 +25,7 @@ public class SubmitAnswerCommandHandler : IRequestHandler<SubmitAnswerCommand, R
     private readonly Application.Common.Interfaces.Services.IClassHeatmapAggregatorService _aggregatorService;
     private readonly IClassEnrollmentRepository _classEnrollmentRepository;
     private readonly ILogger<SubmitAnswerCommandHandler> _logger;
+    private readonly Application.Common.Interfaces.Services.IClassPromotionService? _classPromotionService;
 
     public SubmitAnswerCommandHandler(
         IStageProgressRepository stageProgressRepository,
@@ -34,7 +35,8 @@ public class SubmitAnswerCommandHandler : IRequestHandler<SubmitAnswerCommand, R
         IContentGrpcClient contentGrpcClient,
         Application.Common.Interfaces.Services.IClassHeatmapAggregatorService aggregatorService,
         IClassEnrollmentRepository classEnrollmentRepository,
-        ILogger<SubmitAnswerCommandHandler> logger)
+        ILogger<SubmitAnswerCommandHandler> logger,
+        Application.Common.Interfaces.Services.IClassPromotionService? classPromotionService = null)
     {
         _stageProgressRepository = stageProgressRepository;
         _mistakeNotebookRepository = mistakeNotebookRepository;
@@ -44,6 +46,7 @@ public class SubmitAnswerCommandHandler : IRequestHandler<SubmitAnswerCommand, R
         _aggregatorService = aggregatorService;
         _classEnrollmentRepository = classEnrollmentRepository;
         _logger = logger;
+        _classPromotionService = classPromotionService;
     }
 
     public async Task<Result<SubmitAnswerResponseDto>> Handle(SubmitAnswerCommand request, CancellationToken ct)
@@ -294,6 +297,18 @@ public class SubmitAnswerCommandHandler : IRequestHandler<SubmitAnswerCommand, R
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "[Flow 5] Lỗi khi cập nhật activity hoặc heatmap write-through cho học sinh {StudentId}", progress.StudentId);
+        }
+
+        if (bktResult.PosteriorPlt > 0.80 && _classPromotionService != null)
+        {
+            try
+            {
+                await _classPromotionService.EvaluateAndCreatePromotionAsync(progress.StudentId, null, ct);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "[Flow 2] Lỗi khi kiểm tra đề xuất nâng nhóm > 80% cho học sinh {StudentId}", progress.StudentId);
+            }
         }
 
         var response = new SubmitAnswerResponseDto(

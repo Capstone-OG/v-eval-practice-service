@@ -1381,3 +1381,16 @@
   - Added `GET /api/practice/mock-exams/teacher-submissions` (all class mock exams including non-flagged attempts with `SnapshotsCount`) and `GET /api/practice/mock-exams/{submissionId}/snapshots` (chronological webcam snapshot feed with student identity and integrity metadata).
   - Enforced `MockExamAccessGuard` across detail, snapshots, flagged reviews, class submissions, and `MentorReview` (`403 Forbidden` when a teacher queries classes/students outside their assigned `Classes.TeacherId` or `ClassSessions.TeacherId` scope, or when a student queries another student's submission).
 - **Verification**: Added unit tests across `StartMockExamCommandHandlerTests.cs`, `GetMockExamDetailQueryHandlerTests.cs`, and `MockExamProctoringAccessTests.cs`; `dotnet test V-Eval-Practice_Service.Tests.csproj` passed **63/63** tests (`0` failed, `0` skipped); `dotnet build V-Eval-Practice_Service.API.csproj` passed with **0 warnings and 0 errors**.
+
+---
+
+## [04/12/2026] Flow 2 Dynamic Skill-Based Tuition Quote, 30% Enrollment Gate, K-Means Placement & >80% Promotion Acceptance
+- **Set-Theoretic Tuition Formula & Quote Snapshot (`TuitionQuoteCalculator.cs`, `TuitionQuoteService.cs`, `SQL.sql`)**:
+  - Extended `Courses` (`total_sessions`, `price_per_session`, `max_enrollment_progress_pct`, `exempt_mastery_threshold`, `progress_override_pct`), `CourseRegistrations` (`target_score`), and `Payments` (full Quote Snapshot breakdown).
+  - Implemented `GET /api/practice/payments/quote` and `GET /api/practice/payments/quotes` using non-overlapping session buckets: `` `PayableSessions = (RemainingSessions - Exempt_M85) + Makeup_W70` ``, preventing double-subtraction on mid-course joins up to `30%` progress and rejecting enrollments above `30%` (`Course.EnrollmentClosed`) with automatic next-course suggestions.
+  - Locked computed quote snapshot in `CreatePaymentLinkCommandHandler` and verified `webhookData.Amount` against `payment.Amount` in `ProcessPayOsWebhookCommandHandler` prior to ACID activation.
+- **Skill Pruning, K-Means Centroid Placement & >80% Promotion Recommendations (`GenerateRoadmapCommandHandler.cs`, `ClassPromotionService.cs`, `ClassesController.cs`)**:
+  - Updated `GenerateRoadmapCommandHandler` to prune `>= 85%` mastered skills (`IsPruned = true`, `Status = "COMPLETED"`, `IsQuizPassed = true`, preserving PostgreSQL `CHECK (status IN ('LOCKED','UNLOCKED','COMPLETED'))`).
+  - Replaced `FirstOrDefault` enrollment with `SelectBestClassByKMeansAsync` (matching 4-domain deficit Centroid distance, capacity `< MaxCapacity`, and `<= 30%` class progress).
+  - Added `ClassPromotionRecommendations` table, periodic triggers after `SubmitMockExam` / `SubmitAnswer` (`> 80%`), and `GET /api/practice/classes/promotion-recommendations` + `POST /api/practice/classes/promotion-recommendations/{id}/review`.
+- **Verification**: Added 8 unit tests in `TuitionQuoteAndFlow2Tests.cs`; `dotnet test V-Eval-Practice_Service.Tests.csproj` passed **71/71** tests (`0` failed, `0` skipped); `dotnet build V-Eval-Practice_Service.API.csproj` passed with **0 warnings and 0 errors**.

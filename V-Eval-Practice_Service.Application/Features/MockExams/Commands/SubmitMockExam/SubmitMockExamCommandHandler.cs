@@ -22,6 +22,7 @@ public class SubmitMockExamCommandHandler : IRequestHandler<SubmitMockExamComman
     private readonly Application.Common.Interfaces.Services.IClassHeatmapAggregatorService _aggregatorService;
     private readonly IClassEnrollmentRepository _classEnrollmentRepository;
     private readonly ILogger<SubmitMockExamCommandHandler> _logger;
+    private readonly Application.Common.Interfaces.Services.IClassPromotionService? _classPromotionService;
 
     public SubmitMockExamCommandHandler(
         IMockExamRepository mockExamRepository,
@@ -30,7 +31,8 @@ public class SubmitMockExamCommandHandler : IRequestHandler<SubmitMockExamComman
         ILearningProfileRepository learningProfileRepository,
         Application.Common.Interfaces.Services.IClassHeatmapAggregatorService aggregatorService,
         IClassEnrollmentRepository classEnrollmentRepository,
-        ILogger<SubmitMockExamCommandHandler> logger)
+        ILogger<SubmitMockExamCommandHandler> logger,
+        Application.Common.Interfaces.Services.IClassPromotionService? classPromotionService = null)
     {
         _mockExamRepository = mockExamRepository;
         _contentGrpcClient = contentGrpcClient;
@@ -39,6 +41,7 @@ public class SubmitMockExamCommandHandler : IRequestHandler<SubmitMockExamComman
         _aggregatorService = aggregatorService;
         _classEnrollmentRepository = classEnrollmentRepository;
         _logger = logger;
+        _classPromotionService = classPromotionService;
     }
 
     public async Task<Result<SubmitMockExamResponseDto>> Handle(
@@ -305,6 +308,19 @@ public class SubmitMockExamCommandHandler : IRequestHandler<SubmitMockExamComman
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "[Flow 5] Lỗi khi cập nhật activity hoặc heatmap write-through sau khi thi thử cho học sinh {StudentId}", submission.StudentId);
+        }
+
+        // 8. K-Means Progression (> 80%): Tự động kiểm tra và đề xuất chuyển lên nhóm/lớp Nâng cao sau test định kỳ
+        if (!isFlagged && _classPromotionService != null)
+        {
+            try
+            {
+                await _classPromotionService.EvaluateAndCreatePromotionAsync(submission.StudentId, submission.SubmissionId, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "[Flow 2] Không thể đánh giá đề xuất nâng nhóm sau khi nộp bài {SubmissionId}", submission.SubmissionId);
+            }
         }
 
         string responseMessage = isFlagged
