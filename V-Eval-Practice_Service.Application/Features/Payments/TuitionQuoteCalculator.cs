@@ -26,12 +26,13 @@ public record CourseProgressMetrics(
 /// Bộ tính toán báo giá học phí cá nhân hóa (Luồng 2):
 ///   - Đo tiến độ khóa/lớp và áp dụng cổng chặn ghép ngang > 30%.
 ///   - Quy đổi số buổi miễn (>= 85% trên tập buổi còn lại S_remain) và số buổi bù (< 70% trên tập buổi đã dạy S_passed):
-///     Số buổi đóng = (S_remain - Exempt) + Makeup; Học phí = UnitPrice * Số buổi đóng.
+///     Học phí = UnitPrice * (S_remain - Exempt) + (UnitPrice * 50%) * Makeup (buổi bù tính 50% đơn giá do học bổ trợ/video).
 ///   - Xác định miền lỗ hổng & tầng năng lực K-Means (Cơ bản / Tăng tốc / Nâng cao).
 /// </summary>
 public static class TuitionQuoteCalculator
 {
     public const decimal DefaultMaxEnrollmentProgressPct = 30.00m;
+    public const decimal MakeupSessionPriceRatio = 0.50m;
     public const double DefaultExemptThreshold = 0.85;
     public const double WeakSkillThreshold = 0.70;
     public const double PromotionAdvancedThreshold = 0.80;
@@ -179,9 +180,13 @@ public static class TuitionQuoteCalculator
             }
         }
 
-        int payableSessions = Math.Max(0, (remainingSessions - exemptSessions) + makeupSessions);
+        int mainPayableSessions = Math.Max(0, remainingSessions - exemptSessions);
+        int payableSessions = mainPayableSessions + makeupSessions;
+        decimal makeupUnitPrice = Math.Round(unitPrice * MakeupSessionPriceRatio, 0, MidpointRounding.AwayFromZero);
         decimal originalAmount = unitPrice * totalSessions;
-        decimal finalAmount = isEnrollmentClosed ? 0m : unitPrice * payableSessions;
+        decimal finalAmount = isEnrollmentClosed
+            ? 0m
+            : (unitPrice * mainPayableSessions) + (makeupUnitPrice * makeupSessions);
         decimal discountAmount = isEnrollmentClosed ? 0m : Math.Max(0m, originalAmount - finalAmount);
 
         string? blockReason = null;
@@ -245,7 +250,8 @@ public static class TuitionQuoteCalculator
             AssessedSkillCount: assessedSkills.Count,
             ExemptSkills: exemptList,
             MakeupSkills: makeupList,
-            PlacementPreview: placementPreview);
+            PlacementPreview: placementPreview,
+            MakeupUnitPrice: makeupUnitPrice);
     }
 
     public static double ResolveEffectiveDiagnosticMastery(

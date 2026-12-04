@@ -111,7 +111,8 @@ public record TuitionQuoteResponseDto(
     int AssessedSkillCount,
     IReadOnlyList<TuitionSkillItemDto> ExemptSkills,
     IReadOnlyList<TuitionSkillItemDto> MakeupSkills,
-    KMeansPlacementPreviewDto? PlacementPreview
+    KMeansPlacementPreviewDto? PlacementPreview,
+    decimal? MakeupUnitPrice = null
 );
 
 public record StudentPaymentItemDto(
