@@ -1,5 +1,15 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - PRACTICE SERVICE
 
+## [05/12/2026] - Hoàn Thiện Workflow 3 Cấp Báo Cáo Câu Trả Lời Gia Sư AI (`Student -> Teacher -> Manager`)
+
+- **Chuyển Tiếp `interaction_id` Thật & Gỡ Fake Report Fallback ([`IAiTutorClient.cs`](../V-Eval-Practice_Service.Application/Common/Interfaces/IAiTutorClient.cs), [`AiTutorClient.cs`](../V-Eval-Practice_Service.Infrastructure/HttpClients/AiTutorClient.cs), [`AiTutorController.cs`](../V-Eval-Practice_Service.API/Controllers/AiTutorController.cs))**:
+  - `StreamSocraticGuidanceAsync` phát `InteractionIdMarker` khi AI Engine trả `interaction_id` trong SSE `done`, để `GetSocraticStreamAsync` gửi kèm `data: {"interaction_id":"..."}` về Web Client thay cho ID giả; `ReportInteractionAsync` trả `null` khi lỗi thay vì giả thành công.
+- **Enrichment Danh Tính / Lớp / Cơ Sở & API Giáo Viên / Manager ([`AiTutorWorkflowService.cs`](../V-Eval-Practice_Service.Application/Features/AiTutor/AiTutorWorkflowService.cs), [`IClassEnrollmentRepository.cs`](../V-Eval-Practice_Service.Application/Common/Interfaces/Repositories/IClassEnrollmentRepository.cs), [`ClassEnrollmentRepository.cs`](../V-Eval-Practice_Service.Infrastructure/Persistence/Repositories/ClassEnrollmentRepository.cs), [`AiTutorController.cs`](../V-Eval-Practice_Service.API/Controllers/AiTutorController.cs))**:
+  - Truy vấn batch tên học sinh qua Identity gRPC và lớp/cơ sở qua `GetStudentClassContextsAsync`; mở 3 endpoint `/interactions/{interactionId:guid}/teacher-handle` (`403` cho học sinh/phụ huynh), `/manager-review` và `/resolve` (`403` nếu không có `HasElevatedRole`).
+- **Kiểm Thử**: Bổ sung [`AiTutorWorkflowTests.cs`](../V-Eval-Practice_Service.Tests/Features/AiTutor/AiTutorWorkflowTests.cs); `dotnet test` đạt **87/87 Passed** (`0` Failed, `0` Skipped); `dotnet build V-Eval-Practice_Service.API.csproj` đạt **0 Warning(s), 0 Error(s)**.
+
+---
+
 ## [05/12/2026] - Tối Ưu Tốc Độ Tải Lịch Ôn Tập SM-2 (`GetDailyReviewQueryHandler`) Bằng Deduplicate & Parallel gRPC
 
 - **Khử N+1 gRPC Tuần Tự Khi Tải Câu Biến Thể ([`GetDailyReviewQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Mistakes/Queries/GetDailyReview/GetDailyReviewQueryHandler.cs))**:

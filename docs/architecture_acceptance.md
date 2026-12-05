@@ -1435,3 +1435,14 @@
 ## [05/12/2026] - Parallel Deduplicated Variant Fetching for SM-2 Daily Review (`GetDailyReviewQueryHandler`)
 
 - Replaced sequential per-item `GetMilestoneQuizReadOnlyAsync` gRPC calls inside `GetDailyReviewQueryHandler.cs` with deduplicated unique `SkillId` lookups executed in parallel (`SemaphoreSlim(6)` + `Task.WhenAll`), eliminating N+1 latency and preventing duplicate variant selection across due items sharing the same skill.
+
+---
+
+## [05/12/2026] - End-to-End 3-Tier AI Tutor Answer Report Workflow (`AiTutorWorkflowService`, `AiTutorController`, `AiTutorClient`)
+
+- **Real `interaction_id` SSE Propagation & Removal of Synthetic Report Fallbacks (`IAiTutorClient.cs`, `AiTutorClient.cs`, `AiTutorController.cs`)**:
+  - Updated `StreamSocraticGuidanceAsync` to forward `InteractionIdMarker` whenever the AI Engine `done` event supplies a persisted `interaction_id`, and updated `GetSocraticStreamAsync` to emit `data: {"interaction_id":"..."}` to Web Client. Removed the fake `REPORTED_LOCAL_FALLBACK` response in `ReportInteractionAsync` (returns `null` on upstream failure).
+- **Student/Class/Campus Context Enrichment & Role-Gated Moderation APIs (`AiTutorWorkflowService.cs`, `IClassEnrollmentRepository.cs`, `ClassEnrollmentRepository.cs`, `AiTutorController.cs`)**:
+  - Added batch `GetStudentClassContextsAsync` and extracted `AiTutorWorkflowService.GetEnrichedInteractionsAsync` to resolve `StudentName` via Identity gRPC and `ClassId`/`ClassName`/`CampusId` via PostgreSQL `ClassEnrollments` (preferring the caller teacher's assigned class when scoped to a teacher).
+  - Exposed `POST /api/practice/ai-tutor/interactions/{interactionId:guid}/teacher-handle` (`403` for student/parent callers), `manager-review` (`APPROVED`/`REJECTED` validation + `HasElevatedRole` guard), and `resolve` (`HasElevatedRole` guard).
+- **Verification**: Added [`AiTutorWorkflowTests.cs`](../V-Eval-Practice_Service.Tests/Features/AiTutor/AiTutorWorkflowTests.cs); `dotnet test V-Eval-Practice_Service.Tests.csproj` passed **87/87** tests (`0` failed, `0` skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` succeeded with **0 warnings and 0 errors**.
