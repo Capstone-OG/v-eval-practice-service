@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -11,7 +13,10 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Logging;
 using V_Eval_Practice_Service.API.Controllers.Base;
 using V_Eval_Practice_Service.Application.Common.Interfaces;
+using V_Eval_Practice_Service.Application.Common.Interfaces.Repositories;
 using V_Eval_Practice_Service.Application.Common.Models;
+using V_Eval_Practice_Service.Application.Features.AiTutor;
+using V_Eval_Practice_Service.Infrastructure.HttpClients;
 
 namespace V_Eval_Practice_Service.API.Controllers;
 
@@ -27,13 +32,19 @@ public class AiTutorController : ApiControllerBase
 {
     private readonly IAiTutorClient _aiTutorClient;
     private readonly ILogger<AiTutorController> _logger;
+    private readonly IIdentityGrpcClient? _identityGrpcClient;
+    private readonly IClassEnrollmentRepository? _classEnrollmentRepository;
 
     public AiTutorController(
         IAiTutorClient aiTutorClient,
-        ILogger<AiTutorController> logger)
+        ILogger<AiTutorController> logger,
+        IIdentityGrpcClient? identityGrpcClient = null,
+        IClassEnrollmentRepository? classEnrollmentRepository = null)
     {
         _aiTutorClient = aiTutorClient;
         _logger = logger;
+        _identityGrpcClient = identityGrpcClient;
+        _classEnrollmentRepository = classEnrollmentRepository;
     }
 
     /// <summary>
@@ -108,6 +119,18 @@ public class AiTutorController : ApiControllerBase
         {
             await foreach (var token in _aiTutorClient.StreamSocraticGuidanceAsync(payload, cancellationToken))
             {
+                if (token.StartsWith(AiTutorClient.InteractionIdMarker, StringComparison.Ordinal))
+                {
+                    var interactionId = token.Substring(AiTutorClient.InteractionIdMarker.Length).Trim();
+                    if (!string.IsNullOrEmpty(interactionId))
+                    {
+                        var metaPayload = JsonSerializer.Serialize(new { interaction_id = interactionId });
+                        await writer.WriteAsync($"data: {metaPayload}\n\n");
+                        await writer.FlushAsync(cancellationToken);
+                    }
+                    continue;
+                }
+
                 var eventPayload = JsonSerializer.Serialize(new { token });
                 await writer.WriteAsync($"data: {eventPayload}\n\n");
                 await writer.FlushAsync(cancellationToken);
@@ -236,7 +259,8 @@ public class AiTutorController : ApiControllerBase
     }
 
     /// <summary>
-    /// Truy vấn danh sách lịch sử tương tác Socratic Tutor phục vụ Mentor kiểm duyệt.
+    /// Truy vấn danh sách lịch sử tương tác Socratic Tutor phục vụ Giáo viên, Quản lý và Giám đốc kiểm duyệt.
+    /// Tự động làm giàu tên học sinh thật (Identity gRPC) và thông tin lớp/cơ sở (ClassEnrollments).
     /// </summary>
     [HttpGet("interactions")]
     [ProducesResponseType(typeof(IReadOnlyList<TutorInteractionItemDto>), StatusCodes.Status200OK)]
@@ -246,10 +270,199 @@ public class AiTutorController : ApiControllerBase
         [FromQuery] int offset = 0,
         CancellationToken cancellationToken = default)
     {
-        var result = await _aiTutorClient.GetInteractionsAsync(reportedOnly, limit, offset, cancellationToken);
+        var caller = ResolveCallerContext();
+        var enriched = await AiTutorWorkflowService.GetEnrichedInteractionsAsync(
+            _aiTutorClient,
+            _identityGrpcClient,
+            _classEnrollmentRepository,
+            reportedOnly,
+            limit,
+            offset,
+            caller.IsTeacherOnly,
+            caller.UserId,
+            _logger,
+            cancellationToken);
+
+        return Ok(enriched);
+    }
+
+    /// <summary>
+    /// Giáo viên phụ trách xử lý báo cáo câu trả lời AI của học sinh và gửi báo cáo xử lý sang Quản lý (Manager) duyệt.
+    /// </summary>
+    [HttpPost("interactions/{interactionId:guid}/teacher-handle")]
+    [ProducesResponseType(typeof(InteractionWorkflowResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public async Task<IActionResult> TeacherHandleInteractionAsync(
+        Guid interactionId,
+        [FromBody] TeacherHandleInteractionApiRequest request,
+        CancellationToken cancellationToken)
+    {
+        var caller = ResolveCallerContext(request.TeacherId);
+        if (caller.IsStudentOnly || caller.IsParent)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Chỉ Giáo viên hoặc Cán bộ chuyên môn mới được xử lý báo cáo AI." });
+        }
+
+        var callerName = ResolveCallerDisplayName(request.TeacherName, caller.IsTeacherOnly ? "Giảng viên phụ trách" : "Cán bộ học vụ");
+        var result = await AiTutorWorkflowService.SubmitTeacherHandlingAsync(
+            _aiTutorClient,
+            interactionId,
+            caller.UserId != Guid.Empty ? caller.UserId : request.TeacherId,
+            callerName,
+            request.ActionType,
+            request.TeacherNotes,
+            request.GoldenSolution,
+            request.SocraticSteps,
+            request.CorrectOption,
+            request.TrapCode,
+            request.TrapName,
+            request.TrapOption,
+            request.TrapExplanation,
+            request.TrapSocraticHint,
+            request.SubmitToManager,
+            cancellationToken);
+
+        if (result == null)
+        {
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = "Không thể lưu phương án xử lý lên AI Tutor Engine." });
+        }
+
         return Ok(result);
     }
+
+    /// <summary>
+    /// Quản lý (Academic Manager) / Giám đốc duyệt hoặc trả lại báo cáo AI đã được Giáo viên xử lý.
+    /// </summary>
+    [HttpPost("interactions/{interactionId:guid}/manager-review")]
+    [ProducesResponseType(typeof(InteractionWorkflowResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public async Task<IActionResult> ManagerReviewInteractionAsync(
+        Guid interactionId,
+        [FromBody] ManagerReviewInteractionApiRequest request,
+        CancellationToken cancellationToken)
+    {
+        var caller = ResolveCallerContext(request.ManagerId);
+        if (!caller.HasElevatedRole)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Chỉ Quản lý đào tạo hoặc Giám đốc mới có quyền phê duyệt báo cáo AI." });
+        }
+
+        var callerName = ResolveCallerDisplayName(request.ManagerName, "Quản lý học vụ");
+        var (isValidDecision, result) = await AiTutorWorkflowService.SubmitManagerReviewAsync(
+            _aiTutorClient,
+            interactionId,
+            request.Decision,
+            caller.UserId != Guid.Empty ? caller.UserId : request.ManagerId,
+            callerName,
+            request.ManagerNotes,
+            cancellationToken);
+
+        if (!isValidDecision)
+        {
+            return BadRequest(new { error = "Quyết định duyệt phải là APPROVED hoặc REJECTED." });
+        }
+
+        if (result == null)
+        {
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = "Không thể cập nhật kết quả duyệt lên AI Tutor Engine." });
+        }
+
+        return Ok(result);
+    }
+
+    /// <summary>
+    /// Quản lý / Giám đốc đóng trực tiếp báo cáo AI (xác nhận AI trả lời đạt chuẩn).
+    /// </summary>
+    [HttpPost("interactions/{interactionId:guid}/resolve")]
+    [ProducesResponseType(typeof(InteractionWorkflowResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public async Task<IActionResult> ResolveInteractionAsync(
+        Guid interactionId,
+        [FromBody] ResolveInteractionApiRequest request,
+        CancellationToken cancellationToken)
+    {
+        var caller = ResolveCallerContext(request.ReviewerId);
+        if (!caller.HasElevatedRole)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Chỉ Quản lý đào tạo hoặc Giám đốc mới có quyền đóng trực tiếp báo cáo AI." });
+        }
+
+        var callerName = ResolveCallerDisplayName(request.ReviewerName, "Quản lý học vụ");
+        var result = await AiTutorWorkflowService.ResolveInteractionAsync(
+            _aiTutorClient,
+            interactionId,
+            request.Resolution,
+            request.Notes,
+            caller.UserId != Guid.Empty ? caller.UserId : request.ReviewerId,
+            callerName,
+            cancellationToken);
+
+        if (result == null)
+        {
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = "Không thể đóng báo cáo trên AI Tutor Engine." });
+        }
+
+        return Ok(result);
+    }
+
+    private string ResolveCallerDisplayName(string? explicitName, string fallback)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitName))
+        {
+            return explicitName.Trim();
+        }
+
+        var claimName = User?.FindFirstValue(ClaimTypes.Name)
+            ?? User?.FindFirstValue("name")
+            ?? User?.FindFirstValue("full_name");
+        if (!string.IsNullOrWhiteSpace(claimName))
+        {
+            return claimName.Trim();
+        }
+
+        if (Request?.Headers.TryGetValue("X-User-Name", out var nameHeader) == true &&
+            !string.IsNullOrWhiteSpace(nameHeader))
+        {
+            return nameHeader.ToString().Trim();
+        }
+
+        return fallback;
+    }
 }
+
+public record TeacherHandleInteractionApiRequest(
+    string ActionType = "PEDAGOGICAL_FIX",
+    string? TeacherNotes = null,
+    Guid? TeacherId = null,
+    string? TeacherName = null,
+    string? GoldenSolution = null,
+    List<string>? SocraticSteps = null,
+    string? CorrectOption = null,
+    string? TrapCode = null,
+    string? TrapName = null,
+    string? TrapOption = null,
+    string? TrapExplanation = null,
+    string? TrapSocraticHint = null,
+    bool SubmitToManager = true
+);
+
+public record ManagerReviewInteractionApiRequest(
+    string Decision,
+    string? ManagerNotes = null,
+    Guid? ManagerId = null,
+    string? ManagerName = null
+);
+
+public record ResolveInteractionApiRequest(
+    string Resolution = "VERIFIED_ACCURATE",
+    string? Notes = null,
+    Guid? ReviewerId = null,
+    string? ReviewerName = null
+);
 
 /// <summary>
 /// Yêu cầu hỏi gia sư Socrates cho câu hỏi bài tập vừa làm sai.
