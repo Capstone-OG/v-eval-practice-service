@@ -19,4 +19,10 @@ public interface IStudentActivityRepository
 
     Task<StudentReadinessMetric?> GetReadinessMetricAsync(Guid studentId, CancellationToken ct = default);
     Task UpsertReadinessMetricAsync(StudentReadinessMetric metric, CancellationToken ct = default);
+
+    Task<Dictionary<Guid, double>> GetStudyHoursBatchAsync(IEnumerable<Guid> studentIds, int days = 7, CancellationToken ct = default)
+        => Task.FromResult(new Dictionary<Guid, double>());
+
+    Task<Dictionary<Guid, double?>> GetAttendanceRateBatchAsync(IEnumerable<Guid> studentIds, CancellationToken ct = default)
+        => Task.FromResult(new Dictionary<Guid, double?>());
 }

@@ -45,6 +45,32 @@ public class IdentityGrpcClient : IIdentityGrpcClient
         }
     }
 
+    public async Task<double> GetStudentWeeklyCommittedHoursAsync(
+        Guid studentId,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            using var channel = GrpcChannel.ForAddress(_serviceUrl);
+            var client = new IdentityGrpc.IdentityGrpcClient(channel);
+
+            var response = await client.GetStudentProfileSummaryAsync(
+                new GetStudentSummaryRequest { StudentId = studentId.ToString() },
+                cancellationToken: ct);
+
+            if (response.Exists && response.StudyHoursDay > 0)
+            {
+                return Math.Round(Math.Clamp(response.StudyHoursDay * 7.0, 3.5, 40.0), 1);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Không thể đọc StudyHoursDay từ Identity gRPC cho {StudentId}, dùng định mức 10h/tuần", studentId);
+        }
+
+        return 10.0;
+    }
+
     public async Task<System.Collections.Generic.List<(Guid StudentId, string Name, string Email, string CampusId, string SchoolName, int TargetScore)>> GetParentStudentsAsync(
         Guid parentId,
         CancellationToken ct = default)

@@ -56,6 +56,12 @@ public class AlertDashboardItemDto
     public int? CurrentPredictedScore { get; set; }
     public int? TargetScore { get; set; }
     public int? DeficitScore { get; set; }
+    public double? WeeklyStudyHours { get; set; }
+    public double? CommittedStudyHours { get; set; }
+    public double? StudyCommitmentPct { get; set; }
+    public double? AttendanceRate { get; set; }
+    public int FlaggedSubmissionsCount { get; set; }
+    public int AlertTier { get; set; } = 2;
     public Guid? HandledBy { get; set; }
     public string? ResolutionNotes { get; set; }
     public DateTime? ResolvedAt { get; set; }

@@ -313,7 +313,7 @@ public class RecalculatePredictionCommandHandler
                 var weightFactor = skillNode != null && skillNode.Weight > 0 ? Math.Clamp(skillNode.Weight, 0.8, 1.5) : 1.0;
 
                 double deltaScore = Math.Round(Math.Clamp((12.0 + errorCount * 4.5 + (1.0 - mastery) * 18.0) * weightFactor, 10.0, 48.0), 1);
-                double hours = Math.Round(Math.Clamp(1.0 + errorCount * 0.4 + (1.0 - mastery) * 1.6, 1.0, 4.5) * 2.0) / 2.0;
+                double hours = Math.Round(Math.Clamp(1.0 + Math.Min(3, errorCount) * 0.2 + Math.Max(0.0, 0.75 - mastery) * 1.4, 1.0, 2.5) * 2.0) / 2.0;
 
                 var patternId = !string.IsNullOrWhiteSpace(group.First().PatternId) && group.First().PatternId != "STANDARD"
                     ? group.First().PatternId
@@ -342,7 +342,7 @@ public class RecalculatePredictionCommandHandler
             var skillNode = skillLookup.TryGetValue(prof.SkillId, out var node) ? node : null;
             var weightFactor = skillNode != null && skillNode.Weight > 0 ? Math.Clamp(skillNode.Weight, 0.8, 1.5) : 1.0;
             double deltaScore = Math.Round(Math.Clamp((0.82 - prof.MasteryScore) * 42.0 * weightFactor, 8.0, 38.0), 1);
-            double hours = Math.Round(Math.Clamp(1.0 + (0.8 - prof.MasteryScore) * 3.5, 1.0, 4.5) * 2.0) / 2.0;
+            double hours = Math.Round(Math.Clamp(1.0 + Math.Max(0.0, 0.78 - prof.MasteryScore) * 2.1, 1.0, 2.5) * 2.0) / 2.0;
 
             var patternId = skillNode?.DomainCode is { Length: > 0 } code
                 ? $"{code}_{prof.SkillId.ToString()[..6].ToUpperInvariant()}"

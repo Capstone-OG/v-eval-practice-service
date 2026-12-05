@@ -11,6 +11,8 @@ using V_Eval_Practice_Service.Application.Features.EarlyWarnings.Commands.Escala
 using V_Eval_Practice_Service.Application.Features.EarlyWarnings.Commands.ResolveAlert;
 using V_Eval_Practice_Service.Application.Features.EarlyWarnings.Commands.ScheduleCounseling;
 using V_Eval_Practice_Service.Application.Features.EarlyWarnings.DTOs;
+using V_Eval_Practice_Service.Application.Features.EarlyWarnings.Queries.GetAlertsDashboard;
+using V_Eval_Practice_Service.Application.Features.EarlyWarnings;
 using V_Eval_Practice_Service.Domain.Entities;
 using Xunit;
 
@@ -125,6 +127,123 @@ public class EarlyWarningCounselingTests
         resolveRes.IsSuccess.Should().BeTrue();
         alert.CounselingStatus.Should().Be("COMPLETED");
         alert.ResolvedAt.Should().NotBeNull();
+    }
+
+    [Fact]
+    public void EarlyWarningTierEvaluator_ShouldClassifyAll3QuantitativeTiersCorrectly()
+    {
+        // Cấp 1 (Nhắc nhở nhẹ): 7.0/10h = 70%, điểm đạt mục tiêu
+        var tier1 = EarlyWarningTierEvaluator.Evaluate(new EarlyWarningEvaluationInput(
+            StudyHours7Days: 7.0,
+            StudyHoursPrev7Days: 8.5,
+            CommittedWeeklyHours: 10.0,
+            PredictedScore: 905,
+            TargetScore: 900,
+            ReadinessIndex: 72.0,
+            AttendanceRatePct: 90.0,
+            FlaggedExamsCount: 0));
+        tier1.Tier.Should().Be(1);
+        tier1.AlertType.Should().Be("YELLOW");
+        tier1.CommitmentPct.Should().Be(70.0);
+
+        // Cấp 2 (Nguy cơ trung bình): 5.0/10h = 50% hoặc hụt 55 điểm
+        var tier2 = EarlyWarningTierEvaluator.Evaluate(new EarlyWarningEvaluationInput(
+            StudyHours7Days: 5.0,
+            StudyHoursPrev7Days: 7.0,
+            CommittedWeeklyHours: 10.0,
+            PredictedScore: 865,
+            TargetScore: 920,
+            ReadinessIndex: 62.0,
+            AttendanceRatePct: 80.0,
+            FlaggedExamsCount: 0));
+        tier2.Tier.Should().Be(2);
+        tier2.AlertType.Should().Be("UNREALISTIC_GOAL");
+        tier2.DeficitScore.Should().Be(55);
+
+        // Cấp 3 (Nghiêm trọng): 2.5/10h = 25% 2 tuần liên tiếp + tụt 85đ + cờ thi thử
+        var tier3 = EarlyWarningTierEvaluator.Evaluate(new EarlyWarningEvaluationInput(
+            StudyHours7Days: 2.5,
+            StudyHoursPrev7Days: 3.0,
+            CommittedWeeklyHours: 10.0,
+            PredictedScore: 815,
+            TargetScore: 900,
+            ReadinessIndex: 48.0,
+            AttendanceRatePct: 25.0,
+            FlaggedExamsCount: 1));
+        tier3.Tier.Should().Be(3);
+        tier3.AlertType.Should().Be("RED");
+        tier3.ReasonMessage.Should().Contain("2 tuần liên tiếp");
+        tier3.ReasonMessage.Should().Contain("cờ vi phạm");
+
+        // An toàn (GREEN)
+        var safe = EarlyWarningTierEvaluator.Evaluate(new EarlyWarningEvaluationInput(
+            StudyHours7Days: 9.0,
+            StudyHoursPrev7Days: 9.5,
+            CommittedWeeklyHours: 10.0,
+            PredictedScore: 930,
+            TargetScore: 900,
+            ReadinessIndex: 82.0,
+            AttendanceRatePct: 95.0,
+            FlaggedExamsCount: 0));
+        safe.Tier.Should().Be(0);
+        safe.AlertType.Should().Be("GREEN");
+    }
+
+    [Fact]
+    public async Task GetAlertsDashboard_ShouldAttachRealQuantitativeMetricsPerStudent()
+    {
+        var studentId = Guid.NewGuid();
+        var alertRepo = new Mock<ISystemAlertRepository>();
+        var enrollmentRepo = new Mock<IClassEnrollmentRepository>();
+        var predictionRepo = new Mock<IScorePredictionRepository>();
+        var identityGrpc = new Mock<IIdentityGrpcClient>();
+        var activityRepo = new Mock<IStudentActivityRepository>();
+        var examSubmissionRepo = new Mock<IExamSubmissionRepository>();
+
+        alertRepo.Setup(r => r.GetAllAlertsAsync(null, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<SystemAlert>
+            {
+                new SystemAlert
+                {
+                    AlertId = Guid.NewGuid(),
+                    StudentId = studentId,
+                    AlertType = "RED",
+                    Message = "Thiếu giờ học & bị gắn cờ thi thử",
+                    CreatedAt = DateTime.UtcNow
+                }
+            });
+        predictionRepo.Setup(r => r.GetLatestByStudentIdAsync(studentId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ScorePrediction { StudentId = studentId, PredictedScore = 815, TargetScore = 900, DeficitScore = 85 });
+        identityGrpc.Setup(x => x.GetStudentNamesAsync(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<Guid, string> { { studentId, "Huỳnh Tấn Đạt" } });
+        identityGrpc.Setup(x => x.GetStudentWeeklyCommittedHoursAsync(studentId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(10.0);
+        activityRepo.Setup(r => r.GetStudyHoursBatchAsync(It.IsAny<IEnumerable<Guid>>(), 7, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<Guid, double> { { studentId, 2.5 } });
+        activityRepo.Setup(r => r.GetAttendanceRateBatchAsync(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<Guid, double?> { { studentId, 25.0 } });
+        examSubmissionRepo.Setup(r => r.GetFlaggedCountBatchAsync(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<Guid, int> { { studentId, 1 } });
+
+        var handler = new GetAlertsDashboardQueryHandler(
+            alertRepo.Object,
+            enrollmentRepo.Object,
+            predictionRepo.Object,
+            identityGrpc.Object,
+            activityRepo.Object,
+            examSubmissionRepo.Object);
+
+        var res = await handler.Handle(new GetAlertsDashboardQuery(null, null, null, null), CancellationToken.None);
+
+        res.IsSuccess.Should().BeTrue();
+        res.Value.Alerts.Should().ContainSingle();
+        var item = res.Value.Alerts[0];
+        item.WeeklyStudyHours.Should().Be(2.5);
+        item.CommittedStudyHours.Should().Be(10.0);
+        item.StudyCommitmentPct.Should().Be(25.0);
+        item.AttendanceRate.Should().Be(25.0);
+        item.FlaggedSubmissionsCount.Should().Be(1);
+        item.AlertTier.Should().Be(3);
     }
 }
 

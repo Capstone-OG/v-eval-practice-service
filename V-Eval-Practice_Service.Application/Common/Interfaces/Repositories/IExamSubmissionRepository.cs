@@ -13,4 +13,7 @@ public interface IExamSubmissionRepository
     Task<IReadOnlyList<ExamSubmission>> GetSummariesByStudentIdAsync(Guid studentId, CancellationToken ct = default);
     Task AddAsync(ExamSubmission submission, CancellationToken ct = default);
     Task<int> SaveChangesAsync(CancellationToken ct = default);
+
+    Task<Dictionary<Guid, int>> GetFlaggedCountBatchAsync(IEnumerable<Guid> studentIds, CancellationToken ct = default)
+        => Task.FromResult(new Dictionary<Guid, int>());
 }
