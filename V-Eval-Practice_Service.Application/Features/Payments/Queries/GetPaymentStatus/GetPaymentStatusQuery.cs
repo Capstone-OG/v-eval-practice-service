@@ -21,19 +21,22 @@ public class GetPaymentStatusQueryHandler : IRequestHandler<GetPaymentStatusQuer
     private readonly IExamSubmissionRepository _submissionRepository;
     private readonly IPayOsPaymentService _payOsPaymentService;
     private readonly ISender _mediator;
+    private readonly ITuitionQuoteService? _tuitionQuoteService;
 
     public GetPaymentStatusQueryHandler(
         IPaymentRepository paymentRepository,
         ILearningRoadmapRepository roadmapRepository,
         IExamSubmissionRepository submissionRepository,
         IPayOsPaymentService payOsPaymentService,
-        ISender mediator)
+        ISender mediator,
+        ITuitionQuoteService? tuitionQuoteService = null)
     {
         _paymentRepository = paymentRepository;
         _roadmapRepository = roadmapRepository;
         _submissionRepository = submissionRepository;
         _payOsPaymentService = payOsPaymentService;
         _mediator = mediator;
+        _tuitionQuoteService = tuitionQuoteService;
     }
 
     public async Task<Result<PaymentStatusResponseDto>> Handle(
@@ -56,7 +59,8 @@ public class GetPaymentStatusQueryHandler : IRequestHandler<GetPaymentStatusQuer
             try
             {
                 var payOsInfo = await _payOsPaymentService.GetPaymentLinkInformationAsync(payment.OrderCode.Value, cancellationToken);
-                if (payOsInfo != null && payOsInfo.Status == "PAID" && payment.Status != "SUCCESS")
+                var normalizedPayOsStatus = payOsInfo?.Status?.Trim().ToUpperInvariant();
+                if (payOsInfo != null && normalizedPayOsStatus == "PAID" && payment.Status != "SUCCESS")
                 {
                     payment.Status = "SUCCESS";
                     payment.PaidAt = DateTime.UtcNow;
@@ -68,7 +72,10 @@ public class GetPaymentStatusQueryHandler : IRequestHandler<GetPaymentStatusQuer
                         int durationWeeks = course?.DurationWeeks ?? 12;
                         registration.EndDate ??= DateOnly.FromDateTime(DateTime.UtcNow.AddDays(durationWeeks * 7));
 
-                        var availableClass = await _paymentRepository.GetAvailableClassByCourseIdAsync(registration.CourseId, cancellationToken);
+                        var availableClass = _tuitionQuoteService != null
+                            ? await _tuitionQuoteService.SelectBestClassByKMeansAsync(registration.StudentId, registration.CourseId, cancellationToken)
+                            : null;
+                        availableClass ??= await _paymentRepository.GetAvailableClassByCourseIdAsync(registration.CourseId, cancellationToken);
                         if (availableClass != null)
                         {
                             var existingEnroll = await _paymentRepository.GetEnrollmentByStudentIdAsync(registration.StudentId, cancellationToken);
@@ -98,9 +105,22 @@ public class GetPaymentStatusQueryHandler : IRequestHandler<GetPaymentStatusQuer
 
                     await _paymentRepository.SaveChangesAsync(cancellationToken);
 
-                    // Đồng bộ sinh lộ trình thật từ Diagnostic nếu học sinh chưa có lộ trình
+                    // Đồng bộ TargetScore và sinh lộ trình thật từ Diagnostic nếu học sinh chưa có lộ trình
                     if (registration != null)
                     {
+                        var lockedTargetScore = payment.TargetScore ?? registration.TargetScore;
+                        if (lockedTargetScore.HasValue && _tuitionQuoteService != null)
+                        {
+                            try
+                            {
+                                await _tuitionQuoteService.SyncStudentTargetScoreAsync(registration.StudentId, lockedTargetScore.Value, cancellationToken);
+                            }
+                            catch
+                            {
+                                // Không chặn mở khóa lộ trình nếu tạm thời chưa đồng bộ được TargetScore
+                            }
+                        }
+
                         var existingRoadmap = await _roadmapRepository.GetActiveByStudentIdAsync(registration.StudentId, cancellationToken);
                         if (existingRoadmap == null)
                         {
@@ -122,7 +142,7 @@ public class GetPaymentStatusQueryHandler : IRequestHandler<GetPaymentStatusQuer
                         }
                     }
                 }
-                else if (payOsInfo != null && (payOsInfo.Status == "CANCELLED" || payOsInfo.Status == "EXPIRED"))
+                else if (payOsInfo != null && (normalizedPayOsStatus == "CANCELLED" || normalizedPayOsStatus == "CANCELED" || normalizedPayOsStatus == "EXPIRED"))
                 {
                     payment.Status = "FAILED";
                     await _paymentRepository.SaveChangesAsync(cancellationToken);

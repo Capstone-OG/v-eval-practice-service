@@ -15,6 +15,7 @@ using V_Eval_Practice_Service.Application.Features.Payments;
 using V_Eval_Practice_Service.Application.Features.Payments.Commands.CreatePaymentLink;
 using V_Eval_Practice_Service.Application.Features.Payments.Commands.ProcessPayOsWebhook;
 using V_Eval_Practice_Service.Application.Features.Payments.DTOs;
+using V_Eval_Practice_Service.Application.Features.Payments.Queries.GetPaymentStatus;
 using V_Eval_Practice_Service.Application.Features.Roadmaps.Commands.GenerateRoadmap;
 using V_Eval_Practice_Service.Domain.Entities;
 using Xunit;
@@ -482,5 +483,50 @@ public class TuitionQuoteAndFlow2Tests
         prunedNode.Status.Should().Be("COMPLETED");
         var weakNode = savedRoadmap.Nodes.Single(n => n.SkillId == weakSkill);
         weakNode.IsPruned.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task GetPaymentStatus_WhenPayOsReturnsPascalCasePaid_ShouldActivateAndSyncTargetScore()
+    {
+        var paymentRepoMock = new Mock<IPaymentRepository>();
+        var roadmapRepoMock = new Mock<ILearningRoadmapRepository>();
+        var submissionRepoMock = new Mock<IExamSubmissionRepository>();
+        var payOsMock = new Mock<IPayOsPaymentService>();
+        var mediatorMock = new Mock<ISender>();
+        var quoteServiceMock = new Mock<ITuitionQuoteService>();
+
+        long orderCode = 900917191061279L;
+        var studentId = Guid.NewGuid();
+        var courseId = Guid.NewGuid();
+        var regId = Guid.NewGuid();
+        var classId = Guid.NewGuid();
+
+        var payment = new Payment { OrderCode = orderCode, RegistrationId = regId, Amount = 292000m, TargetScore = 900, Status = "PENDING" };
+        var registration = new CourseRegistration { RegistrationId = regId, StudentId = studentId, CourseId = courseId, Status = "PENDING_PAYMENT" };
+
+        paymentRepoMock.Setup(r => r.GetByOrderCodeAsync(orderCode, It.IsAny<CancellationToken>())).ReturnsAsync(payment);
+        paymentRepoMock.Setup(r => r.GetRegistrationByIdAsync(regId, It.IsAny<CancellationToken>())).ReturnsAsync(registration);
+        paymentRepoMock.Setup(r => r.GetCourseByIdAsync(courseId, It.IsAny<CancellationToken>())).ReturnsAsync(new Course { CourseId = courseId, Name = "Đợt 1", DurationWeeks = 14 });
+        paymentRepoMock.Setup(r => r.GetEnrollmentByStudentIdAsync(studentId, It.IsAny<CancellationToken>())).ReturnsAsync((ClassEnrollment?)null);
+        quoteServiceMock.Setup(q => q.SelectBestClassByKMeansAsync(studentId, courseId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Class { ClassId = classId, CourseId = courseId, Name = "Toán & Tư duy Logic - Cơ bản 01" });
+        payOsMock.Setup(p => p.GetPaymentLinkInformationAsync(orderCode, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PaymentLinkResultDto(orderCode, null, "link-1", "Paid", null));
+
+        var handler = new GetPaymentStatusQueryHandler(
+            paymentRepoMock.Object,
+            roadmapRepoMock.Object,
+            submissionRepoMock.Object,
+            payOsMock.Object,
+            mediatorMock.Object,
+            quoteServiceMock.Object);
+
+        var result = await handler.Handle(new GetPaymentStatusQuery(orderCode), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Status.Should().Be("SUCCESS");
+        registration.Status.Should().Be("ACTIVE");
+        quoteServiceMock.Verify(q => q.SyncStudentTargetScoreAsync(studentId, 900, It.IsAny<CancellationToken>()), Times.Once);
+        paymentRepoMock.Verify(r => r.AddClassEnrollmentAsync(It.Is<ClassEnrollment>(e => e.ClassId == classId && e.StudentId == studentId), It.IsAny<CancellationToken>()), Times.Once);
     }
 }
