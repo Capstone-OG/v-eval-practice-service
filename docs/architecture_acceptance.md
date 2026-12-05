@@ -1372,3 +1372,18 @@
 
 ## [02/12/2026] Dedicated Supabase Database Separation Acceptance (Database-per-Service)
 - **Dedicated Practice Database (`V-Eval-Practice_Service.API/appsettings.json`)**: Migrated `v_eval_practice`, `v_eval_enrollment`, and `v_eval_outcome` (32 tables, 19 indexes, 100% row-count parity) onto a dedicated Supabase PostgreSQL project using Session Pooler port `5432` with `Maximum Pool Size=15`, isolating Practice connection pools and storage from Content, Identity, and AI Engine.
+
+## [05/12/2026] - Practice Service configuration
+
+Updated API appsettings.json with the supplied PostgreSQL, Identity/Content gRPC endpoints, RAG endpoint, JWT, PayOS, logging, and allowed hosts configuration. Development configuration overrides logging only. Credentials are excluded from this report.
+
+Validation: JSON deserialization and full comparison with the supplied configuration passed. No build, restart, database access, downstream requests, JWT verification, or payment transaction was performed; runtime connectivity remains unverified.
+
+## [05/12/2026] - Requested pending payment cleanup
+
+Deleted exactly the three user-selected PENDING payment orders after locking and verifying unpaid status. A local JSON backup was saved before deletion. The transaction verified three deletions and preserved the selected SUCCESS order. No dependent PaymentTransactions existed. No application code or PayOS payment links were changed.
+
+
+## [06/12/2026] Commit checkpoint
+
+Infrastructure and billing operations: API configuration and record previously performed pending-order cleanup; JSON and dotnet build passed. No new payment/database operation.

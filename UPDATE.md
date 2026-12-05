@@ -1,7 +1,7 @@
-# CẬP NHẬT TIẾN ĐỘ - V-EVAL PRACTICE SERVICE
+## [06/12/2026]
 
-## [02/12/2026] - Tách Cơ Sở Dữ Liệu Supabase Riêng Cho Practice Service (`Database-per-Service`)
+- Cập nhật Practice API appsettings.json: PostgreSQL, gRPC Identity/Content, RAG, JWT, PayOS và Logging theo cấu hình cung cấp.
+- Kiểm tra JSON và đối chiếu toàn bộ cấu hình đạt; Development chỉ ghi đè Logging.
+- Chưa build, restart hoặc kiểm tra kết nối runtime/thanh toán.
 
-- **Chuyển sang Project Supabase độc lập ([appsettings.json](./V-Eval-Practice_Service.API/appsettings.json))**:
-  - Chuyển `ConnectionStrings:DefaultConnection` sang project Supabase riêng (`veval-practice-db`, Session Pooler cổng `5432`, giới hạn `Maximum Pool Size=15`) chứa 3 schema độc quyền `v_eval_practice`, `v_eval_enrollment`, `v_eval_outcome`.
-  - Đã migrate và đối chiếu **32/32 bảng** (`100%` khớp số dòng dữ liệu, ràng buộc và `19` chỉ mục).
+- Xóa đúng 3 giao dịch PENDING theo ảnh người dùng, đã sao lưu và xác minh trong transaction; giữ nguyên đơn SUCCESS, không có giao dịch con bị xóa.

@@ -1643,3 +1643,15 @@
 - Added searchable/filterable student outcome breakdown table, interactive course drill-down, and Student Outcome Detail Modal in `PostExamOutcomeReportPanel.jsx`.
 - Verified 31/31 xUnit tests and 121/121 frontend unit tests with 0 build warnings/errors.
 
+
+## [05/12/2026] - Cập nhật cấu hình Practice Service
+
+- Đồng bộ appsettings.json theo cấu hình được cung cấp: Logging, AllowedHosts, PostgreSQL, gRPC Identity/Content, RAG AI, JWT và PayOS.
+- Parse JSON và đối chiếu toàn bộ cấu hình đạt. Development chỉ ghi đè Logging. Chưa build, restart hoặc gọi database/gRPC/AI/PayOS thực tế.
+
+- [05/12/2026] Theo yêu cầu, xóa đúng 3 Payments PENDING trong ảnh: 6093342811789787, 5074147863012050, 3513008827818394. Sao lưu local trước khi xóa, khóa và kiểm tra trạng thái trong transaction. Xác nhận không còn 3 đơn; đơn SUCCESS 3566951326187 được giữ nguyên; không có PaymentTransactions bị cascade.
+
+
+## [06/12/2026] Commit checkpoint
+
+Infrastructure and billing operations: API configuration and record previously performed pending-order cleanup; JSON and dotnet build passed. No new payment/database operation.

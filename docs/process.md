@@ -186,3 +186,22 @@
 | 132 | **Đồng Bộ Tiêu Đề Nhóm Vi Mô Cũ, Bỏ Padding `0.10` & Chuẩn Hóa Heatmap Theo Dữ Liệu Thực [29/11/2026]** | `MicroGroupDomainHelper.cs`, `ClassHeatmapAggregatorService.cs`, `GetClassHeatmapQueryHandler.cs`, `ClassHeatmapRepository.cs` | 🟢 Hoàn thành | 100% | Ưu tiên `SubjectName` khi ánh xạ miền, dựng lại `GroupName`/`FocusArea` cho nhóm cũ bị lệch môn, bỏ nhồi `0.10` khi tính trung bình Heatmap và bổ sung `LearningProfiles`; `35/35` unit tests Passed |
 | 133 | **Bỏ Fallback 10 Câu Giả, Khử Trùng Lặp Chi Tiết & Truyền `Passage` Cho Thi Thử V-ACT [29/11/2026]** | `StartMockExamCommandHandler.cs`, `StartMockExamDtos.cs`, `GetMockExamDetailQueryHandler.cs`, `GetMockExamDetailDtos.cs` | 🟢 Hoàn thành | 100% | Gọi `GetMilestoneQuizReadOnlyAsync`, bỏ fallback 10 câu giả, tự đồng bộ phiên cũ lưu nhầm 10 câu, khử trùng lặp `SubmissionAnswers` (`DeduplicateAnswers`) và trả `PassageTitle`/`PassageContent`; `50/50` tests pass |
 | 134 | **Đồng Bộ Điểm Ước Tính & Mục Tiêu Thực Từ DB Trên Tổng Quan Học Sinh & Lộ Trình [01/12/2026]** | `GetStudentDashboardQueryHandler.cs`, `GetStudentDashboardQueryHandlerTests.cs`, `GetMyRoadmapQueryHandler.cs`, `GetMyRoadmapQueryHandlerTests.cs` | 🟢 Hoàn thành | 100% | Ưu tiên `profile.TargetScore` trên cả Tổng quan (`GetStudentDashboard`) lẫn Lộ trình (`GetMyRoadmap` — không giữ mục tiêu đóng băng `850` lúc sinh roadmap), ưu tiên `ScorePredictions` mới hơn bài nộp và bài `COMPLETED` có `ScaleSubmissionScore > 0`, fallback BKT/`Theta0`, bỏ hardcode `600`; `55/55` tests pass |
+
+## [05/12/2026] - Cấu hình Practice Service
+
+Practice API sử dụng PostgreSQL cho dữ liệu, gRPC Identity tại localhost:5156, Content tại localhost:5250 và RAG tại localhost:8000. JwtSettings xác định xác thực; PayOS cung cấp cấu hình thanh toán.
+
+| Hạng mục | Trạng thái | Kết quả |
+| --- | --- | --- |
+| Đồng bộ appsettings.json theo cấu hình cung cấp | Hoàn thành | JSON và giá trị cấu hình đạt; chưa kiểm tra kết nối runtime |
+
+- [05/12/2026] Theo yêu cầu, xóa đúng 3 Payments PENDING trong ảnh: 6093342811789787, 5074147863012050, 3513008827818394. Sao lưu local trước khi xóa, khóa và kiểm tra trạng thái trong transaction. Xác nhận không còn 3 đơn; đơn SUCCESS 3566951326187 được giữ nguyên; không có PaymentTransactions bị cascade.
+
+
+## [06/12/2026] Commit checkpoint
+
+Infrastructure and billing operations: API configuration and record previously performed pending-order cleanup; JSON and dotnet build passed. No new payment/database operation.
+
+| Item | Status |
+| --- | --- |
+| Service checkpoint | Reviewed for separate service commit |
