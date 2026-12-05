@@ -10,5 +10,7 @@ public record AssignGroupWorksheetCommand(
     Guid GroupId,
     string? WorksheetId = null,
     string? WorksheetTitle = null,
-    int QuestionCount = 5
+    int QuestionCount = 5,
+    int MinBloomLevel = 1,
+    int MaxBloomLevel = 3
 ) : IRequest<Result<AssignWorksheetResponseDto>>;

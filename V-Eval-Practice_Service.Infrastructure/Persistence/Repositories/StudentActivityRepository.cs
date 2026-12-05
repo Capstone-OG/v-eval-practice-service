@@ -144,4 +144,53 @@ public class StudentActivityRepository : IStudentActivityRepository
 
         await _context.SaveChangesAsync(ct);
     }
+
+    public async Task<Dictionary<Guid, double>> GetStudyHoursBatchAsync(
+        IEnumerable<Guid> studentIds,
+        int days = 7,
+        CancellationToken ct = default)
+    {
+        var ids = studentIds.Where(id => id != Guid.Empty).Distinct().ToList();
+        if (ids.Count == 0)
+        {
+            return new Dictionary<Guid, double>();
+        }
+
+        var fromDate = DateTime.SpecifyKind(DateTime.UtcNow.Date.AddDays(-days), DateTimeKind.Utc);
+        var totals = await _context.StudentDailyActivities
+            .AsNoTracking()
+            .Where(a => ids.Contains(a.StudentId) && a.ActivityDate >= fromDate)
+            .GroupBy(a => a.StudentId)
+            .Select(g => new { StudentId = g.Key, Minutes = g.Sum(x => x.StudyTimeMinutes) })
+            .ToListAsync(ct);
+
+        return totals.ToDictionary(x => x.StudentId, x => Math.Round(x.Minutes / 60.0, 1));
+    }
+
+    public async Task<Dictionary<Guid, double?>> GetAttendanceRateBatchAsync(
+        IEnumerable<Guid> studentIds,
+        CancellationToken ct = default)
+    {
+        var ids = studentIds.Where(id => id != Guid.Empty).Distinct().ToList();
+        if (ids.Count == 0)
+        {
+            return new Dictionary<Guid, double?>();
+        }
+
+        var rows = await _context.SessionAttendances
+            .AsNoTracking()
+            .Where(a => ids.Contains(a.StudentId))
+            .GroupBy(a => a.StudentId)
+            .Select(g => new
+            {
+                StudentId = g.Key,
+                Total = g.Count(),
+                PresentCount = g.Count(x => x.Status == "PRESENT" || x.Status == "LATE")
+            })
+            .ToListAsync(ct);
+
+        return rows.ToDictionary(
+            x => x.StudentId,
+            x => x.Total > 0 ? (double?)Math.Round((double)x.PresentCount / x.Total * 100.0, 1) : null);
+    }
 }

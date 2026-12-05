@@ -47,7 +47,9 @@ public record AutoPartitionMicroGroupsResponseDto(
 public record AssignWorksheetRequestDto(
     string? WorksheetId = null,
     string? WorksheetTitle = null,
-    int? QuestionCount = 5
+    int? QuestionCount = 5,
+    int? MinBloomLevel = 1,
+    int? MaxBloomLevel = 3
 );
 
 public record AssignWorksheetResponseDto(
@@ -57,4 +59,18 @@ public record AssignWorksheetResponseDto(
     string AssignedWorksheetTitle,
     DateTime WorksheetAssignedAt,
     string Message
+);
+
+public record StudentMicroWorksheetDto(
+    Guid GroupId,
+    Guid ClassId,
+    string ClassName,
+    string? DomainCode,
+    string GroupName,
+    string? FocusArea,
+    List<string> CommonWeakSkillIds,
+    List<string> CommonWeakSkillNames,
+    string AssignedWorksheetId,
+    string AssignedWorksheetTitle,
+    DateTime? WorksheetAssignedAt
 );

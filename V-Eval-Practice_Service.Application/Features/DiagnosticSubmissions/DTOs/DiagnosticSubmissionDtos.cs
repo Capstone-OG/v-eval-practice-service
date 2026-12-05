@@ -146,6 +146,10 @@ public class DiagnosticSkillPriorDto
     public string DomainName { get; set; } = string.Empty;
     public double ThetaSkill { get; set; }
     public double PL0 { get; set; }
+    public double? AccuracyPercentage { get; set; }
+    public int TotalQuestions { get; set; }
+    public int CorrectCount { get; set; }
+    public string SubjectName { get; set; } = string.Empty;
     public string Source { get; set; } = "measured";
 }
 

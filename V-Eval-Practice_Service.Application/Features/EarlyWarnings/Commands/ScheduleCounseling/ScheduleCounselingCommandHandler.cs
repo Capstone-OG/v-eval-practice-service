@@ -67,10 +67,27 @@ public class ScheduleCounselingCommandHandler : IRequestHandler<ScheduleCounseli
             : command.Request.CounselingLocation.Trim();
 
         string notes = command.Request.MentorNotes?.Trim() ?? string.Empty;
+        string counselingFormat = string.Equals(command.Request.CounselingFormat?.Trim(), "ONLINE", StringComparison.OrdinalIgnoreCase)
+            ? "ONLINE"
+            : "OFFLINE";
+        DateTime utcCounselingDate = command.Request.CounselingDate.Kind == DateTimeKind.Utc
+            ? command.Request.CounselingDate
+            : (command.Request.CounselingDate.Kind == DateTimeKind.Unspecified
+                ? DateTime.SpecifyKind(command.Request.CounselingDate, DateTimeKind.Utc)
+                : command.Request.CounselingDate.ToUniversalTime());
 
         alert.HandledBy = mentorId;
-        alert.ResolutionNotes = $"[LỊCH TƯ VẤN] Ngày: {command.Request.CounselingDate:dd/MM/yyyy HH:mm} - Địa điểm: {location} - Điểm mục tiêu đề xuất: {command.Request.ProposedTargetScore} điểm. Ghi chú Mentor: {notes}";
-        alert.ResolvedAt = DateTime.UtcNow;
+        alert.CounselingDate = utcCounselingDate;
+        alert.CounselingFormat = counselingFormat;
+        alert.CounselingLocation = location;
+        alert.ProposedTargetScore = command.Request.ProposedTargetScore;
+        alert.CounselingStatus = "PENDING_PARENT_CONFIRM";
+        alert.ParentConfirmedAt = null;
+
+        var scheduleNote = $"[LỊCH TƯ VẤN {counselingFormat}] Ngày: {utcCounselingDate:dd/MM/yyyy HH:mm} - Địa điểm: {location} - Mục tiêu đề xuất: {command.Request.ProposedTargetScore} điểm. Ghi chú: {notes}";
+        alert.ResolutionNotes = string.IsNullOrWhiteSpace(alert.ResolutionNotes)
+            ? scheduleNote
+            : $"{alert.ResolutionNotes.Trim()} | {scheduleNote}";
         alert.IsRead = true;
 
         await _alertRepository.UpdateAsync(alert, cancellationToken);
@@ -79,12 +96,14 @@ public class ScheduleCounselingCommandHandler : IRequestHandler<ScheduleCounseli
         {
             AlertId = alert.AlertId,
             StudentId = alert.StudentId,
-            CounselingDate = command.Request.CounselingDate,
+            CounselingDate = utcCounselingDate,
+            CounselingFormat = counselingFormat,
             CounselingLocation = location,
             ProposedTargetScore = command.Request.ProposedTargetScore,
+            CounselingStatus = "PENDING_PARENT_CONFIRM",
             MentorId = mentorId,
-            Status = "SCHEDULED",
-            Message = "Đã lên lịch hẹn tư vấn 3 bên định hướng lại mục tiêu thành công."
+            Status = "PENDING_PARENT_CONFIRM",
+            Message = "Đã lên lịch hẹn tư vấn 3 bên và gửi thông báo chờ phụ huynh xác nhận."
         };
 
         return Result<ScheduleCounselingResponseDto>.Success(response);

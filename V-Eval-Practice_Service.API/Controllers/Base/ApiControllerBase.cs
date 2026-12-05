@@ -6,6 +6,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
+using System.Threading;
+using System.Threading.Tasks;
+using V_Eval_Practice_Service.Application.Common.Interfaces;
 using V_Eval_Practice_Service.Application.Common.Models;
 
 namespace V_Eval_Practice_Service.API.Controllers.Base;
@@ -17,7 +20,8 @@ public abstract class ApiControllerBase : ControllerBase
         Guid UserId,
         bool IsStudentOnly,
         bool IsTeacherOnly,
-        bool HasElevatedRole);
+        bool HasElevatedRole,
+        bool IsParent = false);
 
     private ISender? _mediator;
     protected ISender Mediator => _mediator ??= HttpContext.RequestServices.GetRequiredService<ISender>();
@@ -59,12 +63,35 @@ public abstract class ApiControllerBase : ControllerBase
             || roles.Contains("ACADEMIC_MANAGER");
         bool hasTeacher = roles.Contains("TEACHER") || roles.Contains("MENTOR");
         bool hasStudent = roles.Contains("STUDENT");
+        bool hasParent = roles.Contains("PARENT");
 
         return new CallerContext(
             UserId: userId,
-            IsStudentOnly: hasStudent && !hasTeacher && !hasElevated,
+            IsStudentOnly: hasStudent && !hasTeacher && !hasElevated && !hasParent,
             IsTeacherOnly: hasTeacher && !hasElevated,
-            HasElevatedRole: hasElevated);
+            HasElevatedRole: hasElevated,
+            IsParent: hasParent);
+    }
+
+    /// <summary>
+    /// Phân giải StudentId mục tiêu khi phụ huynh/giảng viên/quản lý tra cứu hộ học sinh theo ?studentId=...
+    /// Tự động xác thực quan hệ giám hộ Phụ huynh - Con qua IdentityGrpc khi vai trò là PARENT.
+    /// </summary>
+    protected Task<(bool IsAuthorized, Guid TargetStudentId)> ResolveTargetStudentIdAsync(
+        Guid? explicitStudentId,
+        CancellationToken ct = default)
+    {
+        var caller = ResolveCallerContext();
+        var identityGrpc = HttpContext?.RequestServices.GetService<IIdentityGrpcClient>();
+        return StudentAccessResolver.ResolveTargetStudentIdAsync(
+            caller.UserId,
+            caller.IsStudentOnly,
+            caller.IsTeacherOnly,
+            caller.HasElevatedRole,
+            caller.IsParent,
+            explicitStudentId,
+            identityGrpc,
+            ct);
     }
 
     /// <summary>

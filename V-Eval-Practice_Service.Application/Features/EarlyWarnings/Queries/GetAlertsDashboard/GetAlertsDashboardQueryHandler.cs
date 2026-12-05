@@ -7,6 +7,7 @@ using MediatR;
 using V_Eval_Practice_Service.Application.Common.Interfaces;
 using V_Eval_Practice_Service.Application.Common.Interfaces.Repositories;
 using V_Eval_Practice_Service.Application.Common.Models;
+using V_Eval_Practice_Service.Application.Features.EarlyWarnings;
 using V_Eval_Practice_Service.Application.Features.EarlyWarnings.DTOs;
 
 namespace V_Eval_Practice_Service.Application.Features.EarlyWarnings.Queries.GetAlertsDashboard;
@@ -17,17 +18,23 @@ public class GetAlertsDashboardQueryHandler : IRequestHandler<GetAlertsDashboard
     private readonly IClassEnrollmentRepository _classEnrollmentRepository;
     private readonly IScorePredictionRepository _predictionRepository;
     private readonly IIdentityGrpcClient _identityGrpcClient;
+    private readonly IStudentActivityRepository? _activityRepository;
+    private readonly IExamSubmissionRepository? _examSubmissionRepository;
 
     public GetAlertsDashboardQueryHandler(
         ISystemAlertRepository alertRepository,
         IClassEnrollmentRepository classEnrollmentRepository,
         IScorePredictionRepository predictionRepository,
-        IIdentityGrpcClient identityGrpcClient)
+        IIdentityGrpcClient identityGrpcClient,
+        IStudentActivityRepository? activityRepository = null,
+        IExamSubmissionRepository? examSubmissionRepository = null)
     {
         _alertRepository = alertRepository;
         _classEnrollmentRepository = classEnrollmentRepository;
         _predictionRepository = predictionRepository;
         _identityGrpcClient = identityGrpcClient;
+        _activityRepository = activityRepository;
+        _examSubmissionRepository = examSubmissionRepository;
     }
 
     public async Task<Result<EarlyWarningsDashboardResponseDto>> Handle(
@@ -118,8 +125,23 @@ public class GetAlertsDashboardQueryHandler : IRequestHandler<GetAlertsDashboard
             }
         }
 
-        // 4b. Truy vấn họ tên học sinh thực tế từ Identity Service qua gRPC (Không hardcode)
+        // 4b. Truy vấn họ tên & chỉ số định lượng thực tế của học sinh từ DB & Identity gRPC (Không hardcode)
         var studentNamesDict = await _identityGrpcClient.GetStudentNamesAsync(studentIds, cancellationToken);
+        var studyHoursDict = _activityRepository != null
+            ? await _activityRepository.GetStudyHoursBatchAsync(studentIds, days: 7, cancellationToken)
+            : new Dictionary<Guid, double>();
+        var attendanceDict = _activityRepository != null
+            ? await _activityRepository.GetAttendanceRateBatchAsync(studentIds, cancellationToken)
+            : new Dictionary<Guid, double?>();
+        var flaggedDict = _examSubmissionRepository != null
+            ? await _examSubmissionRepository.GetFlaggedCountBatchAsync(studentIds, cancellationToken)
+            : new Dictionary<Guid, int>();
+
+        var committedDict = new Dictionary<Guid, double>();
+        foreach (var sid in studentIds)
+        {
+            committedDict[sid] = await _identityGrpcClient.GetStudentWeeklyCommittedHoursAsync(sid, cancellationToken);
+        }
 
         var alertItems = filteredList.Select(a =>
         {
@@ -127,6 +149,20 @@ public class GetAlertsDashboardQueryHandler : IRequestHandler<GetAlertsDashboard
             var studentName = studentNamesDict.TryGetValue(a.StudentId, out var resolvedName) && !string.IsNullOrWhiteSpace(resolvedName)
                 ? resolvedName
                 : $"Học sinh {a.StudentId.ToString()[..8].ToUpperInvariant()}";
+
+            double? weeklyHours = studyHoursDict.TryGetValue(a.StudentId, out var wh) ? wh : null;
+            double? committedHours = committedDict.TryGetValue(a.StudentId, out var ch) ? ch : null;
+            double? commitPct = weeklyHours.HasValue && committedHours is > 0
+                ? Math.Round(Math.Clamp(weeklyHours.Value / committedHours.Value * 100.0, 0.0, 200.0), 1)
+                : null;
+            double? attRate = attendanceDict.TryGetValue(a.StudentId, out var ar) ? ar : null;
+            int flaggedCount = flaggedDict.TryGetValue(a.StudentId, out var fc) ? fc : 0;
+            int tier = EarlyWarningTierEvaluator.InferAlertTier(
+                a.AlertType,
+                p?.DeficitScore,
+                commitPct,
+                flaggedCount,
+                a.EscalatedAt != null);
 
             return new AlertDashboardItemDto
             {
@@ -139,10 +175,26 @@ public class GetAlertsDashboardQueryHandler : IRequestHandler<GetAlertsDashboard
                 CurrentPredictedScore = p?.PredictedScore,
                 TargetScore = p?.TargetScore,
                 DeficitScore = p?.DeficitScore,
+                WeeklyStudyHours = weeklyHours,
+                CommittedStudyHours = committedHours,
+                StudyCommitmentPct = commitPct,
+                AttendanceRate = attRate,
+                FlaggedSubmissionsCount = flaggedCount,
+                AlertTier = tier,
                 HandledBy = a.HandledBy,
                 ResolutionNotes = a.ResolutionNotes,
                 ResolvedAt = a.ResolvedAt,
-                CreatedAt = a.CreatedAt
+                CreatedAt = a.CreatedAt,
+                EscalatedAt = a.EscalatedAt,
+                EscalatedBy = a.EscalatedBy,
+                EscalationNotes = a.EscalationNotes,
+                CounselingDate = a.CounselingDate,
+                CounselingFormat = a.CounselingFormat,
+                CounselingLocation = a.CounselingLocation,
+                ProposedTargetScore = a.ProposedTargetScore,
+                CounselingStatus = a.CounselingStatus,
+                ParentConfirmedAt = a.ParentConfirmedAt,
+                ParentNotes = a.ParentNotes
             };
         }).ToList();
 

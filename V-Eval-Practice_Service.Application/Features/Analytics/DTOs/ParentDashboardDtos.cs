@@ -40,7 +40,8 @@ public record ChildAnalyticsDto(
     bool IsTeacherApproved = false,
     Guid? ApprovedByTeacherId = null,
     DateTime? ApprovedAt = null,
-    string? TeacherKickoffNote = null
+    string? TeacherKickoffNote = null,
+    int TargetScore = 0
 );
 
 public record ParentDashboardResponseDto(
