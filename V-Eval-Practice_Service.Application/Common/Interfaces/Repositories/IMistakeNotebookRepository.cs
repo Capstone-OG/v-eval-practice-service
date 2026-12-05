@@ -19,6 +19,10 @@ public interface IMistakeNotebookRepository
         int pageIndex,
         int pageSize,
         CancellationToken ct = default);
+    Task<Dictionary<Guid, string?>> GetLatestWrongOptionsByQuestionIdsAsync(
+        Guid studentId,
+        IReadOnlyCollection<Guid> questionIds,
+        CancellationToken ct = default);
     Task AddAsync(MistakeNotebook item, CancellationToken ct = default);
     Task UpdateAsync(MistakeNotebook item, CancellationToken ct = default);
 }
