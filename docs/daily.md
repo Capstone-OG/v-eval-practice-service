@@ -1,5 +1,13 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - PRACTICE SERVICE
 
+## [05/12/2026] - Trả Về Phương Án Học Sinh Đã Chọn Sai (`WrongOption`) Trong Sổ Tay Lỗi Sai (SM-2)
+
+- **Truy Vấn Batch Phương Án Chọn Sai Từ Bài Nộp ([`IMistakeNotebookRepository.cs`](../V-Eval-Practice_Service.Application/Common/Interfaces/Repositories/IMistakeNotebookRepository.cs), [`MistakeNotebookRepository.cs`](../V-Eval-Practice_Service.Infrastructure/Persistence/Repositories/MistakeNotebookRepository.cs), [`MistakeDtos.cs`](../V-Eval-Practice_Service.Application/Features/Mistakes/DTOs/MistakeDtos.cs), [`GetMistakeNotebookQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Mistakes/Queries/GetMistakeNotebook/GetMistakeNotebookQueryHandler.cs))**:
+  - Bổ sung `GetLatestWrongOptionsByQuestionIdsAsync` ghép `SubmissionAnswers` và `ExamSubmissions` để lấy `SelectedOption` sai gần nhất cho từng câu hỏi trong Sổ tay lỗi sai (`null` nếu học sinh bỏ trống câu đó).
+  - Thêm thuộc tính `string? WrongOption = null` vào `MistakeNotebookItemDto` và ánh xạ trong `GetMistakeNotebookQueryHandler`.
+
+---
+
 ## [05/12/2026] - Ánh Xạ `PassageImageUrl` Trong Phiên Thi Thử V-ACT (`StartMockExam`)
 
 - **Truyền Ảnh Ngữ Liệu Cắt Từ Đề Sang Phòng Thi Thử ([`StartMockExamDtos.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/DTOs/StartMockExamDtos.cs), [`StartMockExamCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/Commands/StartMockExam/StartMockExamCommandHandler.cs))**:

@@ -1403,3 +1403,10 @@
 ## [05/12/2026] - Mock Exam Passage Image URL Propagation (`StartMockExam`)
 
 - Added optional `PassageImageUrl = ""` property to `MockExamQuestionDto` (`StartMockExamDtos.cs`) and mapped `q.PassageImageUrl ?? string.Empty` inside `StartMockExamCommandHandler.cs` so cropped reading passage images stored in Content Service `ReadingPassages.image_url` are forwarded to the student mock exam room.
+
+---
+
+## [05/12/2026] - Mistake Notebook Selected Wrong Option Resolution (`GetMistakeNotebook`)
+
+- Extended `IMistakeNotebookRepository` and `MistakeNotebookRepository` with `GetLatestWrongOptionsByQuestionIdsAsync(studentId, questionIds)` to batch-query the student's latest incorrect `SelectedOption` from `SubmissionAnswers` joined with `ExamSubmissions` (returning `null` when left unanswered).
+- Added optional `string? WrongOption = null` to `MistakeNotebookItemDto` (`MistakeDtos.cs`) and populated it in `GetMistakeNotebookQueryHandler.cs` so the Mistake Notebook UI displays exact chosen vs. skipped answers.

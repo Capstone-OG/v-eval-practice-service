@@ -23,7 +23,8 @@ public record MistakeNotebookItemDto(
     bool IsMastered,
     DateTime? LastReviewedAt,
     DateTime CreatedAt,
-    DateTime UpdatedAt
+    DateTime UpdatedAt,
+    string? WrongOption = null
 );
 
 /// <summary>
