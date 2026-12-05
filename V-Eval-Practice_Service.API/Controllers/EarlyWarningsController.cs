@@ -39,7 +39,12 @@ public class EarlyWarningsController : ApiControllerBase
         [FromQuery] string? alertType = null,
         [FromQuery] Guid? studentId = null)
     {
-        Guid effectiveStudentId = ResolveUserId(studentId);
+        var (isAuthorized, effectiveStudentId) = await ResolveTargetStudentIdAsync(studentId, HttpContext.RequestAborted);
+        if (!isAuthorized)
+        {
+            return HandleResult(Result<MyAlertsResponseDto>.Failure(
+                Error.Forbidden("Auth.StudentAccessDenied", "Bạn không có quyền xem cảnh báo của học sinh này.")));
+        }
 
         if (effectiveStudentId == Guid.Empty)
         {
@@ -71,7 +76,12 @@ public class EarlyWarningsController : ApiControllerBase
         [FromRoute] Guid alertId,
         [FromQuery] Guid? studentId = null)
     {
-        Guid effectiveStudentId = ResolveUserId(studentId);
+        var (isAuthorized, effectiveStudentId) = await ResolveTargetStudentIdAsync(studentId, HttpContext.RequestAborted);
+        if (!isAuthorized)
+        {
+            return HandleResult(Result<MarkAlertAsReadResponseDto>.Failure(
+                Error.Forbidden("Auth.StudentAccessDenied", "Bạn không có quyền thao tác trên cảnh báo của học sinh này.")));
+        }
 
         if (effectiveStudentId == Guid.Empty)
         {
@@ -190,9 +200,8 @@ public class EarlyWarningsController : ApiControllerBase
         [FromRoute] Guid alertId,
         [FromBody] ConfirmCounselingRequestDto? request = null)
     {
-        Guid effectiveUserId = ResolveUserId();
-        bool isParentRole = User.IsInRole("Parent");
-        var command = new ConfirmCounselingCommand(alertId, effectiveUserId, isParentRole, request ?? new ConfirmCounselingRequestDto());
+        var caller = ResolveCallerContext();
+        var command = new ConfirmCounselingCommand(alertId, caller.UserId, caller.IsParent, request ?? new ConfirmCounselingRequestDto());
         var result = await Mediator.Send(command);
         return HandleResult(result);
     }

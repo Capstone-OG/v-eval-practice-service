@@ -3,16 +3,18 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using V_Eval_Practice_Service.Application.Common.Interfaces;
 using V_Eval_Practice_Service.Application.Common.Interfaces.Repositories;
+using V_Eval_Practice_Service.Application.Features.Analytics.Queries.GetParentDashboard;
+using V_Eval_Practice_Service.Application.Features.EarlyWarnings;
 using V_Eval_Practice_Service.Application.Features.EarlyWarnings.Commands.ConfirmCounseling;
 using V_Eval_Practice_Service.Application.Features.EarlyWarnings.Commands.EscalateAlert;
 using V_Eval_Practice_Service.Application.Features.EarlyWarnings.Commands.ResolveAlert;
 using V_Eval_Practice_Service.Application.Features.EarlyWarnings.Commands.ScheduleCounseling;
 using V_Eval_Practice_Service.Application.Features.EarlyWarnings.DTOs;
 using V_Eval_Practice_Service.Application.Features.EarlyWarnings.Queries.GetAlertsDashboard;
-using V_Eval_Practice_Service.Application.Features.EarlyWarnings;
 using V_Eval_Practice_Service.Domain.Entities;
 using Xunit;
 
@@ -244,6 +246,120 @@ public class EarlyWarningCounselingTests
         item.AttendanceRate.Should().Be(25.0);
         item.FlaggedSubmissionsCount.Should().Be(1);
         item.AlertTier.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task StudentAccessResolver_WhenParentRequestsLinkedChild_ShouldReturnChildIdAndRejectUnlinkedChild()
+    {
+        var parentId = Guid.NewGuid();
+        var childId = Guid.NewGuid();
+        var strangerId = Guid.NewGuid();
+
+        var identityGrpc = new Mock<IIdentityGrpcClient>();
+        identityGrpc.Setup(x => x.GetParentStudentsAsync(parentId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<(Guid, string, string, string, string, int)>
+            {
+                (childId, "Trịnh Thảo Vy", "vytt@veval.edu.vn", "c1", "THPT Thủ Đức", 880)
+            });
+
+        // Parent xem dữ liệu của con ruột -> cho phép và trả về childId (không lấy parentId!)
+        var (okAllowed, resolvedChild) = await StudentAccessResolver.ResolveTargetStudentIdAsync(
+            callerUserId: parentId,
+            isStudentOnly: false,
+            isTeacherOnly: false,
+            hasElevatedRole: false,
+            isParent: true,
+            explicitStudentId: childId,
+            identityGrpc: identityGrpc.Object);
+
+        okAllowed.Should().BeTrue();
+        resolvedChild.Should().Be(childId);
+
+        // Parent xem dữ liệu học sinh không liên kết -> bị từ chối (403 Forbidden)
+        var (strangerAllowed, _) = await StudentAccessResolver.ResolveTargetStudentIdAsync(
+            callerUserId: parentId,
+            isStudentOnly: false,
+            isTeacherOnly: false,
+            hasElevatedRole: false,
+            isParent: true,
+            explicitStudentId: strangerId,
+            identityGrpc: identityGrpc.Object);
+
+        strangerAllowed.Should().BeFalse();
+
+        // Student khác cố xem chéo -> bị từ chối
+        var (studentSpyAllowed, _) = await StudentAccessResolver.ResolveTargetStudentIdAsync(
+            callerUserId: strangerId,
+            isStudentOnly: true,
+            isTeacherOnly: false,
+            hasElevatedRole: false,
+            isParent: false,
+            explicitStudentId: childId,
+            identityGrpc: identityGrpc.Object);
+
+        studentSpyAllowed.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task GetParentDashboard_ShouldSurfaceTargetScoreCommittedHoursAndRealOpenSystemAlert()
+    {
+        var parentId = Guid.NewGuid();
+        var studentId = Guid.NewGuid();
+
+        var identityGrpc = new Mock<IIdentityGrpcClient>();
+        identityGrpc.Setup(x => x.GetParentStudentsAsync(parentId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<(Guid, string, string, string, string, int)>
+            {
+                (studentId, "Trịnh Thảo Vy", "vytt@veval.edu.vn", "c1", "THPT Thủ Đức", 880)
+            });
+        identityGrpc.Setup(x => x.GetStudentWeeklyCommittedHoursAsync(studentId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(11.2);
+
+        var activityRepo = new Mock<IStudentActivityRepository>();
+        activityRepo.Setup(r => r.GetReadinessMetricAsync(studentId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StudentReadinessMetric { StudentId = studentId, ExamReadinessIndex = 71.15, ReadinessTier = "ACCELERATING" });
+        activityRepo.Setup(r => r.CalculateStudyHoursInPastDaysAsync(studentId, 7, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(1.5);
+        activityRepo.Setup(r => r.CalculateCurrentStreakAsync(studentId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(0);
+
+        var enrollmentRepo = new Mock<IClassEnrollmentRepository>();
+        var roadmapRepo = new Mock<ILearningRoadmapRepository>();
+        roadmapRepo.Setup(r => r.GetLatestByStudentIdAsync(studentId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new LearningRoadmap { RoadmapId = Guid.NewGuid(), StudentId = studentId, TargetScore = 880 });
+
+        var alertRepo = new Mock<ISystemAlertRepository>();
+        alertRepo.Setup(r => r.GetByStudentIdAsync(studentId, false, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<SystemAlert>
+            {
+                new SystemAlert
+                {
+                    AlertId = Guid.NewGuid(),
+                    StudentId = studentId,
+                    AlertType = "RED",
+                    Message = "Mức 3 - Học sinh chỉ đạt 1.5h/tuần.",
+                    CounselingDate = DateTime.UtcNow.AddDays(2),
+                    CounselingStatus = "PENDING_PARENT_CONFIRM"
+                }
+            });
+
+        var handler = new GetParentDashboardQueryHandler(
+            identityGrpc.Object,
+            activityRepo.Object,
+            new Mock<IClassHeatmapRepository>().Object,
+            new Mock<Application.Common.Interfaces.Services.IClassHeatmapAggregatorService>().Object,
+            enrollmentRepo.Object,
+            roadmapRepo.Object,
+            NullLogger<GetParentDashboardQueryHandler>.Instance,
+            alertRepo.Object);
+
+        var res = await handler.Handle(new GetParentDashboardQuery(parentId), CancellationToken.None);
+
+        res.IsSuccess.Should().BeTrue();
+        var child = res.Value.Children.Should().ContainSingle().Subject;
+        child.TargetScore.Should().Be(880);
+        child.WeeklyDisciplines.RecommendedHours.Should().Be(11.2);
+        child.AiParentAlerts.Should().ContainSingle(a => a.Type == "CRITICAL" && a.Title.Contains("Họp 3 Bên"));
     }
 }
 
