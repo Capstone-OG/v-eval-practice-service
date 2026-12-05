@@ -1,5 +1,15 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - PRACTICE SERVICE
 
+## [05/12/2026] - Đồng Bộ Chỉ Số Chính Xác Thật Trên `SkillPriors` & Việt Hóa Nhận Xét Fallback (`DiagnosticSubmissions`)
+
+- **Bảo Toàn Số Liệu Thật Từ Bài Thi ([`DiagnosticSubmissionDtos.cs`](../V-Eval-Practice_Service.Application/Features/DiagnosticSubmissions/DTOs/DiagnosticSubmissionDtos.cs), [`SubmitDiagnosticCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/DiagnosticSubmissions/Commands/SubmitDiagnostic/SubmitDiagnosticCommandHandler.cs), [`GetDiagnosticSubmissionById.cs`](../V-Eval-Practice_Service.Application/Features/DiagnosticSubmissions/Queries/GetDiagnosticSubmissionById/GetDiagnosticSubmissionById.cs))**:
+  - Mở rộng `DiagnosticSkillPriorDto` với `AccuracyPercentage`, `TotalQuestions`, `CorrectCount`, `SubjectName` lấy trực tiếp từ `SkillDiagnosticDto` (câu làm sai/bỏ qua giữ nguyên `0%`, câu đúng giữ nguyên `100%`, còn `PL0` kẹp `[0.05, 0.98]` vẫn dùng cho thuật toán BKT/IRT).
+- **Việt Hóa Nhãn Lớp Fallback ([`AiDiagnosticClient.cs`](../V-Eval-Practice_Service.Infrastructure/HttpClients/AiDiagnosticClient.cs))**:
+  - Chuyển nhãn fallback sang `Lớp Cơ bản (Nền tảng)`, `Lớp Tăng tốc`, `Lớp Bứt phá`.
+- **Kiểm Thử**: Mở rộng [`ScheduleDomainAndContractTests.cs`](../V-Eval-Practice_Service.Tests/Features/Schedules/ScheduleDomainAndContractTests.cs); `dotnet test` đạt **73/73 Passed** (`0` lỗi); `V-Eval-Practice_Service.API` compile cô lập **0 Warning(s), 0 Error(s)**.
+
+---
+
 ## [04/12/2026] - Triển Khai Luồng 2: Báo Giá Học Phí Cá Nhân Hóa PayOS, Ngưỡng Đóng Cổng 30%, Xếp Lớp K-Means & Đề Xuất Nâng Nhóm > 80%
 
 - **Cập Nhật Schema & Entities ([`SQL.sql`](../../../docs/SQL/SQL.sql), [`Course.cs`](../V-Eval-Practice_Service.Domain/Entities/Course.cs), [`CourseRegistration.cs`](../V-Eval-Practice_Service.Domain/Entities/CourseRegistration.cs), [`Payment.cs`](../V-Eval-Practice_Service.Domain/Entities/Payment.cs), [`ClassPromotionRecommendation.cs`](../V-Eval-Practice_Service.Domain/Entities/ClassPromotionRecommendation.cs), [`PracticeDbContext.cs`](../V-Eval-Practice_Service.Infrastructure/Persistence/PracticeDbContext.cs), [`PracticeFlow2SchemaEnsurer.cs`](../V-Eval-Practice_Service.Infrastructure/Persistence/PracticeFlow2SchemaEnsurer.cs))**:

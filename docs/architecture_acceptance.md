@@ -1396,3 +1396,10 @@
   - Added `ClassPromotionRecommendations` table, periodic triggers after `SubmitMockExam` / `SubmitAnswer` (`> 80%`), and `GET /api/practice/classes/promotion-recommendations` + `POST /api/practice/classes/promotion-recommendations/{id}/review`.
 - **Supplementary Makeup Pricing (`50%` Unit Price)**: Updated `TuitionQuoteCalculator` and `TuitionQuoteResponseDto` (`MakeupUnitPrice`) so makeup sessions on elapsed weak topics (`Makeup_W70`) are billed at `50%` of `UnitPrice` (supplementary/video support), ensuring mid-cohort enrollments (`Đợt 1` `<= 30%`) are cleanly priced distinctly from fresh cohorts (`Đợt 2` `0%`).
 - **Verification**: Updated and ran unit tests in `TuitionQuoteAndFlow2Tests.cs`; `dotnet test V-Eval-Practice_Service.Tests.csproj` passed **73/73** tests (`0` failed, `0` skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` passed with **0 warnings and 0 errors**.
+
+---
+
+## [05/12/2026] Diagnostic Skill Accuracy Synchronization & AI Fallback Localization
+- **Real Accuracy Propagation (`DiagnosticSkillPriorDto`, `SubmitDiagnosticCommandHandler.cs`, `GetDiagnosticSubmissionById.cs`)**: Attached real `AccuracyPercentage`, `TotalQuestions`, `CorrectCount`, and `SubjectName` from graded exam breakdowns alongside clamped `PL0 ∈ [0.05, 0.98]`, preserving statistical BKT/IRT priors while allowing UI cards to show exact `0%`/`100%` scores instead of clamped bounds.
+- **Localized Fallback Commentary (`AiDiagnosticClient.cs`)**: Removed English enum suffixes from deterministic placement labels (`Lớp Cơ bản (Nền tảng)`, `Lớp Tăng tốc`, `Lớp Bứt phá`).
+- **Verification**: Extended assertions in [`ScheduleDomainAndContractTests.cs`](../V-Eval-Practice_Service.Tests/Features/Schedules/ScheduleDomainAndContractTests.cs); `dotnet test V-Eval-Practice_Service.Tests.csproj` passed **73/73** tests (`0` failed, `0` skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` succeeded with **0 warnings and 0 errors**.

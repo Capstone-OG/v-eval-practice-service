@@ -235,8 +235,8 @@ public class ScheduleDomainAndContractTests
         radar.Should().Contain(r => r.DomainId == "dom_lang" && r.StudentPct == 100.0);
 
         priors.Should().HaveCount(2);
-        priors.Should().Contain(p => p.SkillId == "sk_math_01" && p.PL0 > 0 && p.PL0 < 1);
-        priors.Should().Contain(p => p.SkillId == "sk_lang_01" && p.PL0 >= 0.85);
+        priors.Should().Contain(p => p.SkillId == "sk_math_01" && p.PL0 > 0 && p.PL0 < 1 && p.AccuracyPercentage == 50.0 && p.CorrectCount == 1 && p.TotalQuestions == 2);
+        priors.Should().Contain(p => p.SkillId == "sk_lang_01" && p.PL0 >= 0.85 && p.AccuracyPercentage == 100.0 && p.CorrectCount == 1 && p.TotalQuestions == 1);
     }
 }
 
