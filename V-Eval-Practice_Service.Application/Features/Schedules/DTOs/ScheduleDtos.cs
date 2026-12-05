@@ -309,7 +309,10 @@ public record StudentTimetableSessionItemDto(
     DateTime? CheckInAt,
     string? AttendanceNote,
     string? MicroGroupName,
-    string? AssignedWorksheetTitle
+    string? AssignedWorksheetTitle,
+    string? AssignedWorksheetId = null,
+    DateTime? WorksheetAssignedAt = null,
+    string? GroupFocus = null
 );
 
 public record StudentCourseTermProgressDto(

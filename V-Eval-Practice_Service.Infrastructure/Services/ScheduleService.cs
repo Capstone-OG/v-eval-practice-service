@@ -1639,7 +1639,10 @@ public class ScheduleService : IScheduleService
                     CheckInAt: att?.CheckInAt,
                     AttendanceNote: att?.Note,
                     MicroGroupName: microGroup?.GroupName,
-                    AssignedWorksheetTitle: microGroup?.AssignedWorksheetTitle ?? microGroup?.RecommendedWorksheetTitle
+                    AssignedWorksheetTitle: microGroup?.AssignedWorksheetTitle ?? microGroup?.RecommendedWorksheetTitle,
+                    AssignedWorksheetId: microGroup?.AssignedWorksheetId,
+                    WorksheetAssignedAt: microGroup?.WorksheetAssignedAt,
+                    GroupFocus: microGroup?.FocusArea
                 ));
             }
         }
