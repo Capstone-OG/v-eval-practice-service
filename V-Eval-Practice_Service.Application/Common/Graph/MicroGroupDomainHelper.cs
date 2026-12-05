@@ -16,6 +16,29 @@ namespace V_Eval_Practice_Service.Application.Common.Graph;
 /// </summary>
 public static class MicroGroupDomainHelper
 {
+    public static List<string> ParseWeakSkillIds(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return new List<string>();
+        try
+        {
+            var trimmed = raw.Trim();
+            if (trimmed.StartsWith("["))
+            {
+                return JsonSerializer.Deserialize<List<string>>(trimmed) ?? new List<string>();
+            }
+
+            return trimmed
+                .Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(p => p.Trim())
+                .Where(p => p.Length > 0)
+                .ToList();
+        }
+        catch
+        {
+            return new List<string>();
+        }
+    }
+
     public static string? NormalizeDomainCode(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;

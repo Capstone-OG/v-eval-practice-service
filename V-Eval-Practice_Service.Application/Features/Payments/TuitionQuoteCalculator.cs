@@ -25,14 +25,14 @@ public record CourseProgressMetrics(
 /// <summary>
 /// Bộ tính toán báo giá học phí cá nhân hóa (Luồng 2):
 ///   - Đo tiến độ khóa/lớp và áp dụng cổng chặn ghép ngang > 30%.
-///   - Quy đổi số buổi miễn (>= 85% trên tập buổi còn lại S_remain) và số buổi bù (< 70% trên tập buổi đã dạy S_passed):
-///     Học phí = UnitPrice * (S_remain - Exempt) + (UnitPrice * 50%) * Makeup (buổi bù tính 50% đơn giá do học bổ trợ/video).
+///   - Quy đổi số buổi miễn (>= 85% trên tập buổi còn lại S_remain) và video record chữa đề buổi đã qua (< 70% trên tập buổi đã dạy S_passed):
+///     Học phí = UnitPrice * (S_remain - Exempt) + (UnitPrice * 20%) * Makeup (video record chữa đề tính 20% đơn giá buổi trực tiếp).
 ///   - Xác định miền lỗ hổng & tầng năng lực K-Means (Cơ bản / Tăng tốc / Nâng cao).
 /// </summary>
 public static class TuitionQuoteCalculator
 {
     public const decimal DefaultMaxEnrollmentProgressPct = 30.00m;
-    public const decimal MakeupSessionPriceRatio = 0.50m;
+    public const decimal MakeupSessionPriceRatio = 0.20m;
     public const double DefaultExemptThreshold = 0.85;
     public const double WeakSkillThreshold = 0.70;
     public const double PromotionAdvancedThreshold = 0.80;
@@ -78,7 +78,7 @@ public static class TuitionQuoteCalculator
             ? course.PricePerSession
             : (course.TuitionFee > 0 && totalSessions > 0
                 ? Math.Round(course.TuitionFee / totalSessions, 0, MidpointRounding.AwayFromZero)
-                : 300000m);
+                : 10000m);
 
         decimal maxProgressPct = course.MaxEnrollmentProgressPct > 0
             ? course.MaxEnrollmentProgressPct

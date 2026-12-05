@@ -95,7 +95,7 @@ public class MistakeNotebookRepository : IMistakeNotebookRepository
             where sub.StudentId == studentId
                   && idList.Contains(ans.QuestionId)
                   && !ans.IsCorrect
-            orderby (sub.CompletedAt ?? sub.StartedAt) descending
+            orderby sub.CompletedAt descending, sub.StartedAt descending
             select new
             {
                 ans.QuestionId,

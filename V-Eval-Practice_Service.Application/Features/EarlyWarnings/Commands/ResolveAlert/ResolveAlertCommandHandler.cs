@@ -53,6 +53,10 @@ public class ResolveAlertCommandHandler : IRequestHandler<ResolveAlertCommand, R
         alert.HandledBy = mentorId;
         alert.ResolutionNotes = command.Request.ResolutionNotes.Trim();
         alert.ResolvedAt = DateTime.UtcNow;
+        if (!string.IsNullOrWhiteSpace(alert.CounselingStatus))
+        {
+            alert.CounselingStatus = "COMPLETED";
+        }
         alert.IsRead = true;
 
         await _alertRepository.UpdateAsync(alert, cancellationToken);

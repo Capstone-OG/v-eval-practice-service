@@ -100,7 +100,7 @@ public class TuitionQuoteService : ITuitionQuoteService
             int altSessions = alt.TotalSessions > 0 ? alt.TotalSessions : 40;
             decimal altUnit = alt.PricePerSession > 0
                 ? alt.PricePerSession
-                : (altSessions > 0 ? Math.Round(alt.TuitionFee / altSessions, 0) : 300000m);
+                : (altSessions > 0 ? Math.Round(alt.TuitionFee / altSessions, 0) : 10000m);
             suggested = new SuggestedCourseDto(alt.CourseId, alt.Code, alt.Name, bestAlt.Pct, alt.TuitionFee, altSessions, altUnit);
         }
 
@@ -155,7 +155,7 @@ public class TuitionQuoteService : ITuitionQuoteService
                 if (alt != null)
                 {
                     int altSessions = alt.TotalSessions > 0 ? alt.TotalSessions : 40;
-                    decimal altUnit = alt.PricePerSession > 0 ? alt.PricePerSession : (altSessions > 0 ? Math.Round(alt.TuitionFee / altSessions, 0) : 300000m);
+                    decimal altUnit = alt.PricePerSession > 0 ? alt.PricePerSession : (altSessions > 0 ? Math.Round(alt.TuitionFee / altSessions, 0) : 10000m);
                     suggested = new SuggestedCourseDto(alt.CourseId, alt.Code, alt.Name, progressByCourse[alt.CourseId], alt.TuitionFee, altSessions, altUnit);
                 }
             }

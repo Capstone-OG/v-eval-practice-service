@@ -659,6 +659,16 @@ public class PracticeDbContext : DbContext
             entity.Property(e => e.ResolutionNotes).HasColumnName("resolution_notes");
             entity.Property(e => e.ResolvedAt).HasColumnName("resolved_at");
             entity.Property(e => e.CreatedAt).HasColumnName("created_at");
+            entity.Property(e => e.EscalatedAt).HasColumnName("escalated_at");
+            entity.Property(e => e.EscalatedBy).HasColumnName("escalated_by");
+            entity.Property(e => e.EscalationNotes).HasColumnName("escalation_notes");
+            entity.Property(e => e.CounselingDate).HasColumnName("counseling_date");
+            entity.Property(e => e.CounselingFormat).HasColumnName("counseling_format").HasMaxLength(30);
+            entity.Property(e => e.CounselingLocation).HasColumnName("counseling_location");
+            entity.Property(e => e.ProposedTargetScore).HasColumnName("proposed_target_score");
+            entity.Property(e => e.CounselingStatus).HasColumnName("counseling_status").HasMaxLength(50);
+            entity.Property(e => e.ParentConfirmedAt).HasColumnName("parent_confirmed_at");
+            entity.Property(e => e.ParentNotes).HasColumnName("parent_notes");
         });
 
         // ==========================================
@@ -697,7 +707,7 @@ public class PracticeDbContext : DbContext
             entity.Property(e => e.DurationWeeks).HasColumnName("duration_weeks").IsRequired();
             entity.Property(e => e.TuitionFee).HasColumnName("tuition_fee").HasColumnType("numeric(12,2)").IsRequired();
             entity.Property(e => e.TotalSessions).HasColumnName("total_sessions").HasDefaultValue(40);
-            entity.Property(e => e.PricePerSession).HasColumnName("price_per_session").HasColumnType("numeric(12,2)").HasDefaultValue(300000m);
+            entity.Property(e => e.PricePerSession).HasColumnName("price_per_session").HasColumnType("numeric(12,2)").HasDefaultValue(10000m);
             entity.Property(e => e.MaxEnrollmentProgressPct).HasColumnName("max_enrollment_progress_pct").HasColumnType("numeric(5,2)").HasDefaultValue(30.00m);
             entity.Property(e => e.ExemptMasteryThreshold).HasColumnName("exempt_mastery_threshold").HasColumnType("numeric(5,2)").HasDefaultValue(0.85m);
             entity.Property(e => e.ProgressOverridePct).HasColumnName("progress_override_pct").HasColumnType("numeric(5,2)");

@@ -21,6 +21,7 @@ public class GetParentDashboardQueryHandler : IRequestHandler<GetParentDashboard
     private readonly IClassHeatmapAggregatorService _aggregatorService;
     private readonly IClassEnrollmentRepository _classEnrollmentRepo;
     private readonly ILearningRoadmapRepository _roadmapRepo;
+    private readonly ISystemAlertRepository? _alertRepo;
     private readonly ILogger<GetParentDashboardQueryHandler> _logger;
 
     public GetParentDashboardQueryHandler(
@@ -30,7 +31,8 @@ public class GetParentDashboardQueryHandler : IRequestHandler<GetParentDashboard
         IClassHeatmapAggregatorService aggregatorService,
         IClassEnrollmentRepository classEnrollmentRepo,
         ILearningRoadmapRepository roadmapRepo,
-        ILogger<GetParentDashboardQueryHandler> logger)
+        ILogger<GetParentDashboardQueryHandler> logger,
+        ISystemAlertRepository? alertRepo = null)
     {
         _identityGrpcClient = identityGrpcClient;
         _activityRepo = activityRepo;
@@ -38,6 +40,7 @@ public class GetParentDashboardQueryHandler : IRequestHandler<GetParentDashboard
         _aggregatorService = aggregatorService;
         _classEnrollmentRepo = classEnrollmentRepo;
         _roadmapRepo = roadmapRepo;
+        _alertRepo = alertRepo;
         _logger = logger;
     }
 
@@ -121,7 +124,8 @@ public class GetParentDashboardQueryHandler : IRequestHandler<GetParentDashboard
             int currentStreak = await _activityRepo.CalculateCurrentStreakAsync(studentId, ct);
             if (currentStreak < 0) currentStreak = 0;
 
-            double recommendedHours = 12.0;
+            double recommendedHours = await _identityGrpcClient.GetStudentWeeklyCommittedHoursAsync(studentId, ct);
+            if (recommendedHours <= 0) recommendedHours = 10.0;
             string completionStatus = studyHours >= recommendedHours
                 ? "EXCEEDED_GOAL"
                 : (studyHours >= recommendedHours * 0.7 ? "ON_TRACK" : "NEEDS_IMPROVEMENT");
@@ -133,31 +137,63 @@ public class GetParentDashboardQueryHandler : IRequestHandler<GetParentDashboard
                 CompletionStatus: completionStatus
             );
 
-            // 6. Sinh cảnh báo AI thông minh dành riêng cho phụ huynh theo dữ liệu thực
+            // 6. Sinh cảnh báo AI thông minh dành riêng cho phụ huynh theo dữ liệu thực (ưu tiên SystemAlerts đang mở)
             var aiAlerts = new List<AiParentAlertDto>();
-            if (metric != null && metric.ExamReadinessIndex >= 80)
+            if (_alertRepo != null)
             {
-                aiAlerts.Add(new(
-                    Type: "SUCCESS",
-                    Title: "Tiến độ học tập xuất sắc",
-                    Description: $"{student.Name} duy trì chỉ số sẵn sàng thi ở mức cao ({metric.ExamReadinessIndex:F1}/100)."
-                ));
+                var studentAlerts = await _alertRepo.GetByStudentIdAsync(studentId, unreadOnly: false, alertType: null, ct);
+                var openAlerts = studentAlerts.Where(a => a.ResolvedAt == null).OrderByDescending(a => a.CreatedAt).ToList();
+                var redOrUrgent = openAlerts.FirstOrDefault(a =>
+                    string.Equals(a.AlertType, "RED", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(a.AlertType, "UNREALISTIC_GOAL", StringComparison.OrdinalIgnoreCase));
+
+                if (redOrUrgent != null)
+                {
+                    aiAlerts.Add(new(
+                        Type: "CRITICAL",
+                        Title: redOrUrgent.CounselingDate != null
+                            ? "Có lịch Họp 3 Bên cần Phụ huynh xác nhận"
+                            : "Cảnh báo học tập Mức 3 - Cần gia đình phối hợp",
+                        Description: redOrUrgent.Message
+                    ));
+                }
+                else
+                {
+                    var yellowAlert = openAlerts.FirstOrDefault(a =>
+                        string.Equals(a.AlertType, "YELLOW", StringComparison.OrdinalIgnoreCase));
+                    if (yellowAlert != null)
+                    {
+                        aiAlerts.Add(new("WARNING", "Cảnh báo nhắc nhở tiến độ học tập", yellowAlert.Message));
+                    }
+                }
             }
-            else if (studyHours < 5.0)
+
+            if (aiAlerts.Count == 0)
             {
-                aiAlerts.Add(new(
-                    Type: "WARNING",
-                    Title: "Cần cải thiện thời lượng tự học",
-                    Description: $"{student.Name} ghi nhận {studyHours:F1} giờ tự học tuần này (mục tiêu {recommendedHours} giờ). Gia đình nên nhắc nhở và động viên con."
-                ));
-            }
-            else
-            {
-                aiAlerts.Add(new(
-                    Type: "INFO",
-                    Title: "Đang duy trì tiến độ học tập",
-                    Description: $"{student.Name} đang học tập đều đặn với chuỗi streak {currentStreak} ngày."
-                ));
+                if (metric != null && metric.ExamReadinessIndex >= 80)
+                {
+                    aiAlerts.Add(new(
+                        Type: "SUCCESS",
+                        Title: "Tiến độ học tập xuất sắc",
+                        Description: $"{student.Name} duy trì chỉ số sẵn sàng thi ở mức cao ({metric.ExamReadinessIndex:F1}/100)."
+                    ));
+                }
+                else if (studyHours < recommendedHours * 0.6)
+                {
+                    aiAlerts.Add(new(
+                        Type: "WARNING",
+                        Title: "Cần cải thiện thời lượng tự học",
+                        Description: $"{student.Name} ghi nhận {studyHours:F1} giờ tự học tuần này (cam kết {recommendedHours:F1} giờ). Gia đình nên nhắc nhở và động viên con."
+                    ));
+                }
+                else
+                {
+                    aiAlerts.Add(new(
+                        Type: "INFO",
+                        Title: "Đang duy trì tiến độ học tập",
+                        Description: $"{student.Name} đang học tập đều đặn với chuỗi streak {currentStreak} ngày."
+                    ));
+                }
             }
 
             var resolvedCampusId = !string.IsNullOrWhiteSpace(student.CampusId)
@@ -167,6 +203,9 @@ public class GetParentDashboardQueryHandler : IRequestHandler<GetParentDashboard
                     : null);
 
             var latestRoadmap = await _roadmapRepo.GetLatestByStudentIdAsync(studentId, ct);
+            int resolvedTargetScore = student.TargetScore > 0
+                ? student.TargetScore
+                : (latestRoadmap?.TargetScore ?? 0);
 
             childrenList.Add(new ChildAnalyticsDto(
                 StudentId: studentId,
@@ -184,7 +223,8 @@ public class GetParentDashboardQueryHandler : IRequestHandler<GetParentDashboard
                 IsTeacherApproved: latestRoadmap?.IsTeacherApproved ?? false,
                 ApprovedByTeacherId: latestRoadmap?.ApprovedByTeacherId,
                 ApprovedAt: latestRoadmap?.ApprovedAt,
-                TeacherKickoffNote: latestRoadmap?.TeacherKickoffNote
+                TeacherKickoffNote: latestRoadmap?.TeacherKickoffNote,
+                TargetScore: resolvedTargetScore
             ));
         }
 

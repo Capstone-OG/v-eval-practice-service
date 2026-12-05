@@ -80,15 +80,11 @@ public class RoadmapsController : ApiControllerBase
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetMyRoadmap([FromQuery] Guid? studentId)
     {
-        Guid targetStudentId = Guid.Empty;
-
-        if (Request.Headers.TryGetValue("X-User-Id", out var userIdHeader) && Guid.TryParse(userIdHeader, out var parsedId))
+        var (isAuthorized, targetStudentId) = await ResolveTargetStudentIdAsync(studentId, HttpContext.RequestAborted);
+        if (!isAuthorized)
         {
-            targetStudentId = parsedId;
-        }
-        else if (studentId.HasValue && studentId.Value != Guid.Empty)
-        {
-            targetStudentId = studentId.Value;
+            return HandleResult(Result<RoadmapTimelineDto>.Failure(
+                Error.Forbidden("Auth.StudentAccessDenied", "Bạn không có quyền xem lộ trình của học sinh này.")));
         }
 
         if (targetStudentId == Guid.Empty)

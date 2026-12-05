@@ -1,6 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using V_Eval_Practice_Service.Application.Common.Graph;
+using V_Eval_Practice_Service.Application.Common.Interfaces;
+using V_Eval_Practice_Service.Application.Common.Interfaces.Repositories;
+using V_Eval_Practice_Service.Application.Features.Classes.Commands.AssignGroupWorksheet;
+using V_Eval_Practice_Service.Application.Features.Classes.Queries.GetStudentMicroWorksheets;
 using V_Eval_Practice_Service.Domain.Entities;
 using Xunit;
 
@@ -189,6 +197,121 @@ public class MicroGroupDomainScopingTests
         Assert.Equal("Đọc hiểu văn bản thông tin", groups[0].FocusArea);
         Assert.Contains(focusId, groups[0].WeakSkillIds);
         Assert.Equal(2, groups[0].StudentIds.Count);
+    }
+
+    [Fact]
+    public async Task AssignGroupWorksheet_ForwardsBloomRangeToContentAndPersistsExamId()
+    {
+        var classId = Guid.NewGuid();
+        var groupId = Guid.NewGuid();
+        var skillId = Guid.NewGuid();
+        var generatedExamId = Guid.NewGuid();
+
+        var group = new ClassGroup
+        {
+            GroupId = groupId,
+            ClassId = classId,
+            GroupName = "Nhóm 01 - Bàn trọng tâm: Đọc hiểu Suy luận",
+            FocusArea = "Đọc hiểu Suy luận",
+            CommonWeakSkillIds = $"[\"{skillId}\"]",
+            RecommendedWorksheetTitle = "Phiếu bài tập vi mô: Củng cố Đọc hiểu Suy luận",
+            Members = new List<ClassGroupMember>()
+        };
+
+        var repoMock = new Mock<IClassGroupRepository>();
+        repoMock.Setup(r => r.GetGroupByIdAsync(groupId, It.IsAny<CancellationToken>())).ReturnsAsync(group);
+        repoMock.Setup(r => r.AssignWorksheetAsync(groupId, generatedExamId.ToString(), "Phiếu mức Trung bình", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        CreateAdaptiveQuizRequest? capturedReq = null;
+        var contentMock = new Mock<IContentHttpClient>();
+        contentMock.Setup(c => c.CreateAdaptiveQuizAsync(It.IsAny<CreateAdaptiveQuizRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<CreateAdaptiveQuizRequest, CancellationToken>((req, _) => capturedReq = req)
+            .ReturnsAsync(new CreateAdaptiveQuizResponse(
+                generatedExamId,
+                "Phiếu mức Trung bình",
+                10,
+                5,
+                "QUIZ",
+                new List<Guid> { skillId },
+                DateTime.UtcNow,
+                "OK"));
+
+        var handler = new AssignGroupWorksheetCommandHandler(
+            repoMock.Object,
+            contentMock.Object,
+            NullLogger<AssignGroupWorksheetCommandHandler>.Instance);
+
+        var result = await handler.Handle(
+            new AssignGroupWorksheetCommand(classId, groupId, null, "Phiếu mức Trung bình", 5, MinBloomLevel: 2, MaxBloomLevel: 3),
+            CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(generatedExamId.ToString(), result.Value.AssignedWorksheetId);
+        Assert.NotNull(capturedReq);
+        Assert.Equal(2, capturedReq!.MinBloomLevel);
+        Assert.Equal(3, capturedReq.MaxBloomLevel);
+        Assert.Equal(5, capturedReq.QuestionCount);
+    }
+
+    [Fact]
+    public async Task GetStudentMicroWorksheets_ReturnsAssignedWorksheetsWithResolvedSkillNames()
+    {
+        var studentId = Guid.NewGuid();
+        var classId = Guid.NewGuid();
+        var groupId = Guid.NewGuid();
+        var skillId = Guid.NewGuid();
+        var examId = Guid.NewGuid().ToString();
+
+        var assignedGroup = new ClassGroup
+        {
+            GroupId = groupId,
+            ClassId = classId,
+            GroupName = "Nhóm 01 - Bàn trọng tâm: Đọc hiểu Suy luận",
+            FocusArea = "Đọc hiểu Suy luận",
+            CommonWeakSkillIds = $"[\"{skillId}\"]",
+            AssignedWorksheetId = examId,
+            AssignedWorksheetTitle = "Phiếu bài tập vi mô: Củng cố Đọc hiểu Suy luận",
+            WorksheetAssignedAt = DateTime.UtcNow,
+            Class = new Class
+            {
+                ClassId = classId,
+                Name = "Sử dụng Ngôn ngữ - Cơ bản 01",
+                DomainCode = "DOM_LANG"
+            }
+        };
+
+        var repoMock = new Mock<IClassGroupRepository>();
+        repoMock.Setup(r => r.GetAssignedGroupsByStudentIdAsync(studentId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ClassGroup> { assignedGroup });
+
+        var contentGrpcMock = new Mock<IContentGrpcClient>();
+        contentGrpcMock.Setup(c => c.GetSkillsTreeAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<SkillTreeNodeDto>
+            {
+                new(
+                    SkillId: skillId,
+                    Name: "Đọc hiểu Suy luận",
+                    Weight: 1.0,
+                    PrerequisiteIds: Array.Empty<Guid>(),
+                    DomainName: "Sử dụng Ngôn ngữ",
+                    DomainCode: "DOM_LANG",
+                    Level: "PATTERN",
+                    SubjectName: "Ngữ văn")
+            });
+
+        var handler = new GetStudentMicroWorksheetsQueryHandler(
+            repoMock.Object,
+            contentGrpcMock.Object,
+            NullLogger<GetStudentMicroWorksheetsQueryHandler>.Instance);
+
+        var result = await handler.Handle(new GetStudentMicroWorksheetsQuery(studentId), CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        Assert.Single(result.Value);
+        Assert.Equal(examId, result.Value[0].AssignedWorksheetId);
+        Assert.Equal("Sử dụng Ngôn ngữ - Cơ bản 01", result.Value[0].ClassName);
+        Assert.Contains("Đọc hiểu Suy luận", result.Value[0].CommonWeakSkillNames);
     }
 }
 

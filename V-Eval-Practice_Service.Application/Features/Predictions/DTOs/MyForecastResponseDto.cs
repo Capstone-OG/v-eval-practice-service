@@ -20,6 +20,8 @@ public class ForecastDetailDto
     public ScoreRangeDto ScoreRange { get; set; } = new();
     public double? Sem { get; set; }
     public double? ConfidenceRate { get; set; }
+    public double? TimeBudgetHours { get; set; }
+    public double? TotalRecommendedHours { get; set; }
     public DateTime? LastUpdated { get; set; }
     public string CalculationSource { get; set; } = "MOCK_EXAM";
 }

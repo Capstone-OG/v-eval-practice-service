@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using V_Eval_Practice_Service.Application.Common.Interfaces;
 using V_Eval_Practice_Service.Application.Common.Interfaces.Repositories;
 using V_Eval_Practice_Service.Application.Common.Interfaces.Services;
+using V_Eval_Practice_Service.Application.Features.EarlyWarnings;
 using V_Eval_Practice_Service.Domain.Entities;
 using V_Eval_Practice_Service.Infrastructure.Persistence;
 
@@ -106,10 +107,22 @@ public class EarlyWarningSweepService : IEarlyWarningSweepService
                 var profile = await _identityGrpcClient.GetStudentProfileAsync(studentId, ct);
                 int targetScore = profile.TargetScore > 0 ? profile.TargetScore : 900;
                 string campusName = profile.CampusName ?? "V-Eval Online";
+                double committedWeeklyHours = await _identityGrpcClient.GetStudentWeeklyCommittedHoursAsync(studentId, ct);
 
                 var readiness = await _activityRepository.GetReadinessMetricAsync(studentId, ct);
                 double studyHours = await _activityRepository.CalculateStudyHoursInPastDaysAsync(studentId, 7, ct);
+                double studyHours14d = await _activityRepository.CalculateStudyHoursInPastDaysAsync(studentId, 14, ct);
+                double studyHoursPrevWeek = Math.Max(0.0, Math.Round(studyHours14d - studyHours, 1));
                 int streak = await _activityRepository.CalculateCurrentStreakAsync(studentId, ct);
+
+                var attendanceBatch = await _activityRepository.GetAttendanceRateBatchAsync(new[] { studentId }, ct);
+                double? attendanceRate = attendanceBatch.TryGetValue(studentId, out var attRate) ? attRate : null;
+
+                int flaggedCount = await _context.ExamSubmissions
+                    .AsNoTracking()
+                    .CountAsync(e => e.StudentId == studentId
+                                     && e.IntegrityStatus == "FLAGGED_FOR_REVIEW"
+                                     && e.MentorVerdict != "APPROVED", ct);
 
                 var prediction = await _predictionRepository.GetLatestByStudentIdAsync(studentId, ct);
                 int predictedScore = prediction?.PredictedScore ?? (readiness != null ? (int)Math.Round(readiness.NormalizedTheta * 12.0) : 600);
@@ -118,6 +131,16 @@ public class EarlyWarningSweepService : IEarlyWarningSweepService
                 double readinessIndex = readiness?.ExamReadinessIndex ?? 0.0;
                 string readinessTier = readiness?.ReadinessTier ?? "PREPARING";
 
+                var evaluation = EarlyWarningTierEvaluator.Evaluate(new EarlyWarningEvaluationInput(
+                    StudyHours7Days: studyHours,
+                    StudyHoursPrev7Days: studyHoursPrevWeek,
+                    CommittedWeeklyHours: committedWeeklyHours,
+                    PredictedScore: predictedScore,
+                    TargetScore: targetScore,
+                    ReadinessIndex: readiness?.ExamReadinessIndex,
+                    AttendanceRatePct: attendanceRate,
+                    FlaggedExamsCount: flaggedCount));
+
                 // Lấy các cảnh báo chưa xử lý của học sinh này để chống sinh trùng lặp
                 var existingAlerts = await _alertRepository.GetByStudentIdAsync(studentId, unreadOnly: false, alertType: null, ct);
                 var recentUnresolved = existingAlerts
@@ -125,50 +148,20 @@ public class EarlyWarningSweepService : IEarlyWarningSweepService
                     .ToList();
 
                 SystemAlert? candidateAlert = null;
+                if (evaluation.Tier > 0)
+                {
+                    bool alreadyExists = evaluation.AlertType == "YELLOW"
+                        ? recentUnresolved.Any(a => a.AlertType == "YELLOW" || a.AlertType == "RED" || a.AlertType == "UNREALISTIC_GOAL")
+                        : recentUnresolved.Any(a => a.AlertType == evaluation.AlertType);
 
-                // Quy tắc 1: Cảnh báo mục tiêu không tưởng (UNREALISTIC_GOAL)
-                if (deficitScore >= 200 || (targetScore >= 1000 && predictedScore < 750))
-                {
-                    if (!recentUnresolved.Any(a => a.AlertType == "UNREALISTIC_GOAL"))
+                    if (!alreadyExists)
                     {
                         candidateAlert = new SystemAlert
                         {
                             AlertId = Guid.NewGuid(),
                             StudentId = studentId,
-                            AlertType = "UNREALISTIC_GOAL",
-                            Message = $"Cảnh báo mục tiêu không tưởng: Điểm dự báo hiện tại ({predictedScore}/1200) thâm hụt {deficitScore} điểm so với mục tiêu cam kết ({targetScore}/1200). Đề xuất tổ chức phiên tư vấn 3 bên (Phụ huynh - Học sinh - Mentor) để định hướng lại mục tiêu thực tế hơn.",
-                            IsRead = false,
-                            CreatedAt = DateTime.UtcNow
-                        };
-                    }
-                }
-                // Quy tắc 2: Cảnh báo nguy cơ cao (RED)
-                else if (studyHours < 2.0 || (readiness != null && readinessIndex < 40.0))
-                {
-                    if (!recentUnresolved.Any(a => a.AlertType == "RED"))
-                    {
-                        candidateAlert = new SystemAlert
-                        {
-                            AlertId = Guid.NewGuid(),
-                            StudentId = studentId,
-                            AlertType = "RED",
-                            Message = $"Cảnh báo nguy cơ cao (Mức Đỏ): Học sinh ghi nhận thời lượng tự học tuần chỉ đạt {studyHours:F1} giờ (dưới định mức tối thiểu 10h/tuần), chỉ số sẵn sàng thi {readinessIndex:F1}/100. Cần can thiệp sư phạm khẩn cấp từ Mentor.",
-                            IsRead = false,
-                            CreatedAt = DateTime.UtcNow
-                        };
-                    }
-                }
-                // Quy tắc 3: Cảnh báo nhắc nhở tiến độ (YELLOW)
-                else if (studyHours < 6.0 || (readiness != null && readinessIndex < 60.0))
-                {
-                    if (!recentUnresolved.Any(a => a.AlertType == "YELLOW" || a.AlertType == "RED"))
-                    {
-                        candidateAlert = new SystemAlert
-                        {
-                            AlertId = Guid.NewGuid(),
-                            StudentId = studentId,
-                            AlertType = "YELLOW",
-                            Message = $"Cảnh báo tiến độ (Mức Vàng): Thời lượng tự học tuần này chỉ đạt {studyHours:F1}h / 12h khuyến nghị. Đề nghị gia đình nhắc nhở và động viên con duy trì chuỗi học tập đều đặn.",
+                            AlertType = evaluation.AlertType,
+                            Message = evaluation.ReasonMessage,
                             IsRead = false,
                             CreatedAt = DateTime.UtcNow
                         };

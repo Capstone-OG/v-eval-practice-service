@@ -17,6 +17,7 @@ using V_Eval_Practice_Service.Application.Features.Classes.Commands.ForceAggrega
 using V_Eval_Practice_Service.Application.Features.Classes.DTOs;
 using V_Eval_Practice_Service.Application.Features.Classes.Queries.GetClassHeatmap;
 using V_Eval_Practice_Service.Application.Features.Classes.Queries.GetClassMicroGroups;
+using V_Eval_Practice_Service.Application.Features.Classes.Queries.GetStudentMicroWorksheets;
 using V_Eval_Practice_Service.Application.Features.Schedules.DTOs;
 
 namespace V_Eval_Practice_Service.API.Controllers;
@@ -289,10 +290,24 @@ public class ClassesController : ApiControllerBase
             GroupId: groupId,
             WorksheetId: request.WorksheetId,
             WorksheetTitle: request.WorksheetTitle,
-            QuestionCount: request.QuestionCount ?? 5
+            QuestionCount: request.QuestionCount ?? 5,
+            MinBloomLevel: request.MinBloomLevel ?? 1,
+            MaxBloomLevel: request.MaxBloomLevel ?? 3
         );
 
         var result = await Mediator.Send(command);
+        return HandleResult(result);
+    }
+
+    /// <summary>
+    /// Lấy danh sách phiếu bài tập vi mô giảng viên đã giao tới các nhóm của một học sinh
+    /// </summary>
+    [HttpGet("student/{studentId:guid}/micro-worksheets")]
+    [ProducesResponseType(typeof(List<StudentMicroWorksheetDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> GetStudentMicroWorksheets(Guid studentId)
+    {
+        var result = await Mediator.Send(new GetStudentMicroWorksheetsQuery(studentId));
         return HandleResult(result);
     }
 
