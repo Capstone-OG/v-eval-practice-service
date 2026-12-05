@@ -1,5 +1,12 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - PRACTICE SERVICE
 
+## [05/12/2026] - Tối Ưu Tốc Độ Tải Lịch Ôn Tập SM-2 (`GetDailyReviewQueryHandler`) Bằng Deduplicate & Parallel gRPC
+
+- **Khử N+1 gRPC Tuần Tự Khi Tải Câu Biến Thể ([`GetDailyReviewQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Mistakes/Queries/GetDailyReview/GetDailyReviewQueryHandler.cs))**:
+  - Gom nhóm `SkillId` duy nhất và gọi `GetMilestoneQuizReadOnlyAsync` song song (`SemaphoreSlim(6)` + `Task.WhenAll`) thay vì gọi lặp tuần tự cho từng câu sai, giảm mạnh thời gian phản hồi `GET /api/practice/mistakes/daily-review` và tránh chọn trùng biến thể trong cùng phiên.
+
+---
+
 ## [05/12/2026] - Hoàn Thiện Core Flow 6 Thật: Dự Báo `95% SEM`, Thuật Toán `0/1 Knapsack`, Quét Cảnh Báo 3 Cấp Định Lượng & Quy Trình Họp 3 Bên PostgreSQL
 
 - **Dự Báo `95% SEM` & Toa Bù Điểm `0/1 Knapsack` (`1.0 – 2.5h`) Dựa Trên Dữ Liệu Thật ([`RecalculatePredictionCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/Predictions/Commands/RecalculatePrediction/RecalculatePredictionCommandHandler.cs), [`GetMyForecastQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Predictions/Queries/GetMyForecast/GetMyForecastQueryHandler.cs), [`GetPrescriptionSessionQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Predictions/Queries/GetPrescriptionSession/GetPrescriptionSessionQueryHandler.cs), [`SubmitDiagnosticCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/DiagnosticSubmissions/Commands/SubmitDiagnostic/SubmitDiagnosticCommandHandler.cs), [`SubmitMockExamCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/MockExams/Commands/SubmitMockExam/SubmitMockExamCommandHandler.cs))**:
