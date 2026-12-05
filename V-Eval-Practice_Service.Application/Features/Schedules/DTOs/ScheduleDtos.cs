@@ -54,7 +54,7 @@ public record CourseSummaryDto(
     int TotalClassesCount,
     DateTime CreatedAt,
     int TotalSessions = 40,
-    decimal PricePerSession = 300000m,
+    decimal PricePerSession = 10000m,
     decimal MaxEnrollmentProgressPct = 30.00m,
     decimal ExemptMasteryThreshold = 0.85m,
     decimal? ProgressOverridePct = null
@@ -66,7 +66,7 @@ public record CreateCourseRequestDto(
     string Name,
     string PlanType = "STANDARD",
     int DurationWeeks = 12,
-    decimal TuitionFee = 12000000m,
+    decimal TuitionFee = 400000m,
     string RetakePolicy = "FREE_1X",
     decimal RetakeFee = 0m,
     int MaxClassSize = 20,

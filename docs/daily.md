@@ -1,12 +1,15 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - PRACTICE SERVICE
 
-## [05/12/2026] - Đồng Bộ Chỉ Số Chính Xác Thật Trên `SkillPriors` & Việt Hóa Nhận Xét Fallback (`DiagnosticSubmissions`)
+## [05/12/2026] - Chuẩn Hóa Học Phí Chữa Đề `10.000 ₫/buổi`, Video Record `20%`, Chỉ Số Thực Tế `SkillPriors` & Việt Hóa Fallback
 
+- **Điều Chỉnh Đơn Giá Chữa Đề `10.000 ₫/buổi` & Video Record `20%` ([`TuitionQuoteCalculator.cs`](../V-Eval-Practice_Service.Application/Features/Payments/TuitionQuoteCalculator.cs), [`Course.cs`](../V-Eval-Practice_Service.Domain/Entities/Course.cs), [`PracticeDbContext.cs`](../V-Eval-Practice_Service.Infrastructure/Persistence/PracticeDbContext.cs), [`PracticeFlow2SchemaEnsurer.cs`](../V-Eval-Practice_Service.Infrastructure/Persistence/PracticeFlow2SchemaEnsurer.cs), [`ScheduleDtos.cs`](../V-Eval-Practice_Service.Application/Features/Schedules/DTOs/ScheduleDtos.cs), [`ScheduleService.cs`](../V-Eval-Practice_Service.Infrastructure/Services/ScheduleService.cs), [`TuitionQuoteService.cs`](../V-Eval-Practice_Service.Infrastructure/Services/TuitionQuoteService.cs))**:
+  - Đổi tỷ lệ video record chữa đề các buổi đã qua (`MakeupSessionPriceRatio`) từ `0.50m` sang `0.20m` (chỉ thu `20%` đơn giá cho việc xem lại video record phần `< 70%`, vì lý thuyết đã do P-L-A-R đảm nhiệm còn buổi học trực tiếp là buổi chữa đề).
+  - Hạ đơn giá chuẩn xuống `10.000 ₫/buổi` (`400.000 ₫` / `40` buổi; video record = `2.000 ₫/video`) để học phí toàn khóa nằm ở mức tiền trăm (`~228.000 – 380.000 ₫`) và cập nhật trực tiếp toàn bộ 6 bản ghi `v_eval_enrollment."Courses"` trong PostgreSQL cùng `SQL.sql` / `db_3_practice.sql` để phục vụ demo thanh toán PayOS thực tế.
 - **Bảo Toàn Số Liệu Thật Từ Bài Thi ([`DiagnosticSubmissionDtos.cs`](../V-Eval-Practice_Service.Application/Features/DiagnosticSubmissions/DTOs/DiagnosticSubmissionDtos.cs), [`SubmitDiagnosticCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/DiagnosticSubmissions/Commands/SubmitDiagnostic/SubmitDiagnosticCommandHandler.cs), [`GetDiagnosticSubmissionById.cs`](../V-Eval-Practice_Service.Application/Features/DiagnosticSubmissions/Queries/GetDiagnosticSubmissionById/GetDiagnosticSubmissionById.cs))**:
   - Mở rộng `DiagnosticSkillPriorDto` với `AccuracyPercentage`, `TotalQuestions`, `CorrectCount`, `SubjectName` lấy trực tiếp từ `SkillDiagnosticDto` (câu làm sai/bỏ qua giữ nguyên `0%`, câu đúng giữ nguyên `100%`, còn `PL0` kẹp `[0.05, 0.98]` vẫn dùng cho thuật toán BKT/IRT).
 - **Việt Hóa Nhãn Lớp Fallback ([`AiDiagnosticClient.cs`](../V-Eval-Practice_Service.Infrastructure/HttpClients/AiDiagnosticClient.cs))**:
   - Chuyển nhãn fallback sang `Lớp Cơ bản (Nền tảng)`, `Lớp Tăng tốc`, `Lớp Bứt phá`.
-- **Kiểm Thử**: Mở rộng [`ScheduleDomainAndContractTests.cs`](../V-Eval-Practice_Service.Tests/Features/Schedules/ScheduleDomainAndContractTests.cs); `dotnet test` đạt **73/73 Passed** (`0` lỗi); `V-Eval-Practice_Service.API` compile cô lập **0 Warning(s), 0 Error(s)**.
+- **Kiểm Thử**: Cập nhật [`TuitionQuoteAndFlow2Tests.cs`](../V-Eval-Practice_Service.Tests/Commands/Payments/TuitionQuoteAndFlow2Tests.cs) & [`ScheduleDomainAndContractTests.cs`](../V-Eval-Practice_Service.Tests/Features/Schedules/ScheduleDomainAndContractTests.cs); `dotnet test` đạt **73/73 Passed** (`0` lỗi); `V-Eval-Practice_Service.API` compile cô lập **0 Warning(s), 0 Error(s)**.
 
 ---
 

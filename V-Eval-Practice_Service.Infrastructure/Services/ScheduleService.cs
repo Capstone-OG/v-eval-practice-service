@@ -185,7 +185,7 @@ public class ScheduleService : IScheduleService
             TotalClassesCount: classCounts.GetValueOrDefault(c.CourseId, 0),
             CreatedAt: c.CreatedAt,
             TotalSessions: c.TotalSessions > 0 ? c.TotalSessions : 40,
-            PricePerSession: c.PricePerSession > 0 ? c.PricePerSession : (c.TotalSessions > 0 ? Math.Round(c.TuitionFee / c.TotalSessions, 0) : 300000m),
+            PricePerSession: c.PricePerSession > 0 ? c.PricePerSession : (c.TotalSessions > 0 ? Math.Round(c.TuitionFee / c.TotalSessions, 0) : 10000m),
             MaxEnrollmentProgressPct: c.MaxEnrollmentProgressPct > 0 ? c.MaxEnrollmentProgressPct : 30.00m,
             ExemptMasteryThreshold: c.ExemptMasteryThreshold > 0 ? c.ExemptMasteryThreshold : 0.85m,
             ProgressOverridePct: c.ProgressOverridePct
@@ -216,7 +216,7 @@ public class ScheduleService : IScheduleService
         int resolvedSessions = request.TotalSessions > 0 ? request.TotalSessions : 40;
         decimal resolvedPricePerSession = request.PricePerSession.HasValue && request.PricePerSession.Value > 0
             ? request.PricePerSession.Value
-            : (request.TuitionFee > 0 ? Math.Round(request.TuitionFee / resolvedSessions, 0) : 300000m);
+            : (request.TuitionFee > 0 ? Math.Round(request.TuitionFee / resolvedSessions, 0) : 10000m);
         decimal resolvedTuition = request.PricePerSession.HasValue && request.PricePerSession.Value > 0
             ? resolvedSessions * resolvedPricePerSession
             : (request.TuitionFee >= 0 ? request.TuitionFee : resolvedSessions * resolvedPricePerSession);

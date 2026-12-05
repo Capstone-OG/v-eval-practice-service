@@ -697,7 +697,7 @@ public class PracticeDbContext : DbContext
             entity.Property(e => e.DurationWeeks).HasColumnName("duration_weeks").IsRequired();
             entity.Property(e => e.TuitionFee).HasColumnName("tuition_fee").HasColumnType("numeric(12,2)").IsRequired();
             entity.Property(e => e.TotalSessions).HasColumnName("total_sessions").HasDefaultValue(40);
-            entity.Property(e => e.PricePerSession).HasColumnName("price_per_session").HasColumnType("numeric(12,2)").HasDefaultValue(300000m);
+            entity.Property(e => e.PricePerSession).HasColumnName("price_per_session").HasColumnType("numeric(12,2)").HasDefaultValue(10000m);
             entity.Property(e => e.MaxEnrollmentProgressPct).HasColumnName("max_enrollment_progress_pct").HasColumnType("numeric(5,2)").HasDefaultValue(30.00m);
             entity.Property(e => e.ExemptMasteryThreshold).HasColumnName("exempt_mastery_threshold").HasColumnType("numeric(5,2)").HasDefaultValue(0.85m);
             entity.Property(e => e.ProgressOverridePct).HasColumnName("progress_override_pct").HasColumnType("numeric(5,2)");

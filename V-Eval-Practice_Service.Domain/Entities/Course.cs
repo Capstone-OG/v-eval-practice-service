@@ -17,7 +17,7 @@ public class Course
     public int DurationWeeks { get; set; } = 12;
     public decimal TuitionFee { get; set; }
     public int TotalSessions { get; set; } = 40;
-    public decimal PricePerSession { get; set; } = 300000m;
+    public decimal PricePerSession { get; set; } = 10000m;
     public decimal MaxEnrollmentProgressPct { get; set; } = 30.00m;
     public decimal ExemptMasteryThreshold { get; set; } = 0.85m;
     public decimal? ProgressOverridePct { get; set; }
