@@ -61,7 +61,10 @@ public record DailyReviewQuestionDto(
     int ConsecutiveCorrect,
     string? CognitiveErrorTag,
     string? StudentNotes,
-    bool IsIsomorphicVariant
+    bool IsIsomorphicVariant,
+    string? PassageTitle = null,
+    string? PassageContent = null,
+    string? PassageImageUrl = null
 );
 
 /// <summary>
