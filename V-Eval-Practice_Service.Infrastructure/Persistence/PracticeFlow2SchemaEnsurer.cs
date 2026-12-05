@@ -27,6 +27,18 @@ public static class PracticeFlow2SchemaEnsurer
             if (_initialized) return;
 
             const string ddl = """
+                ALTER TABLE v_eval_practice."SystemAlerts"
+                    ADD COLUMN IF NOT EXISTS "escalated_at" timestamptz,
+                    ADD COLUMN IF NOT EXISTS "escalated_by" uuid,
+                    ADD COLUMN IF NOT EXISTS "escalation_notes" text,
+                    ADD COLUMN IF NOT EXISTS "counseling_date" timestamptz,
+                    ADD COLUMN IF NOT EXISTS "counseling_format" varchar(30),
+                    ADD COLUMN IF NOT EXISTS "counseling_location" text,
+                    ADD COLUMN IF NOT EXISTS "proposed_target_score" integer,
+                    ADD COLUMN IF NOT EXISTS "counseling_status" varchar(30),
+                    ADD COLUMN IF NOT EXISTS "parent_confirmed_at" timestamptz,
+                    ADD COLUMN IF NOT EXISTS "parent_notes" text;
+
                 ALTER TABLE v_eval_enrollment."Courses"
                     ADD COLUMN IF NOT EXISTS "total_sessions" integer NOT NULL DEFAULT 40,
                     ADD COLUMN IF NOT EXISTS "price_per_session" numeric(12,2) NOT NULL DEFAULT 10000,

@@ -6,6 +6,8 @@ using V_Eval_Practice_Service.API.Controllers.Base;
 using V_Eval_Practice_Service.Application.Common.Models;
 using V_Eval_Practice_Service.Application.Features.EarlyWarnings.DTOs;
 using V_Eval_Practice_Service.Application.Features.EarlyWarnings.Queries.GetMyAlerts;
+using V_Eval_Practice_Service.Application.Features.EarlyWarnings.Commands.ConfirmCounseling;
+using V_Eval_Practice_Service.Application.Features.EarlyWarnings.Commands.EscalateAlert;
 using V_Eval_Practice_Service.Application.Features.EarlyWarnings.Commands.MarkAlertAsRead;
 using V_Eval_Practice_Service.Application.Features.EarlyWarnings.Queries.GetAlertsDashboard;
 using V_Eval_Practice_Service.Application.Features.EarlyWarnings.Commands.ResolveAlert;
@@ -155,6 +157,42 @@ public class EarlyWarningsController : ApiControllerBase
         Guid effectiveMentorId = ResolveUserId(request?.MentorId);
 
         var command = new ScheduleCounselingCommand(alertId, effectiveMentorId, request ?? new ScheduleCounselingRequestDto());
+        var result = await Mediator.Send(command);
+        return HandleResult(result);
+    }
+
+    /// <summary>
+    /// Giảng viên bàn giao cảnh báo lên Quản lý cơ sở (Core Flow 6)
+    /// </summary>
+    [HttpPost("{alertId}/escalate")]
+    [ProducesResponseType(typeof(Result<EscalateAlertResponseDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(Result<EscalateAlertResponseDto>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(Result<EscalateAlertResponseDto>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> EscalateAlert(
+        [FromRoute] Guid alertId,
+        [FromBody] EscalateAlertRequestDto request)
+    {
+        Guid effectiveTeacherId = ResolveUserId();
+        var command = new EscalateAlertCommand(alertId, effectiveTeacherId, request ?? new EscalateAlertRequestDto());
+        var result = await Mediator.Send(command);
+        return HandleResult(result);
+    }
+
+    /// <summary>
+    /// Phụ huynh xác nhận tham dự lịch họp 3 bên cho cảnh báo sớm (Core Flow 6)
+    /// </summary>
+    [HttpPost("{alertId}/confirm-counseling")]
+    [ProducesResponseType(typeof(Result<ConfirmCounselingResponseDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(Result<ConfirmCounselingResponseDto>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(Result<ConfirmCounselingResponseDto>), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(Result<ConfirmCounselingResponseDto>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ConfirmCounseling(
+        [FromRoute] Guid alertId,
+        [FromBody] ConfirmCounselingRequestDto? request = null)
+    {
+        Guid effectiveUserId = ResolveUserId();
+        bool isParentRole = User.IsInRole("Parent");
+        var command = new ConfirmCounselingCommand(alertId, effectiveUserId, isParentRole, request ?? new ConfirmCounselingRequestDto());
         var result = await Mediator.Send(command);
         return HandleResult(result);
     }

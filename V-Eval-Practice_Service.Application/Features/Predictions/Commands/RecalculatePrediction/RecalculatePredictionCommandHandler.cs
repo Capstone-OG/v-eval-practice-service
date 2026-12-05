@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
+using Microsoft.Extensions.Logging;
 using V_Eval_Practice_Service.Application.Common.Interfaces;
 using V_Eval_Practice_Service.Application.Common.Interfaces.Repositories;
 using V_Eval_Practice_Service.Application.Common.Models;
@@ -13,300 +14,414 @@ using V_Eval_Practice_Service.Domain.Entities;
 
 namespace V_Eval_Practice_Service.Application.Features.Predictions.Commands.RecalculatePrediction;
 
-public class RecalculatePredictionCommandHandler : IRequestHandler<RecalculatePredictionCommand, Result<RecalculatePredictionResponseDto>>
+public class RecalculatePredictionCommandHandler
+    : IRequestHandler<RecalculatePredictionCommand, Result<RecalculatePredictionResponseDto>>
 {
-    private readonly IScorePredictionRepository _predictionRepository;
-    private readonly IMockExamRepository _mockExamRepository;
-    private readonly IExamSubmissionRepository _examSubmissionRepository;
-    private readonly IMistakeNotebookRepository _mistakeRepository;
-    private readonly ILearningProfileRepository _learningProfileRepository;
-    private readonly IContentGrpcClient _contentGrpcClient;
+    private const double DefaultTimeBudgetHours = 6.0;
+    private const double ConfidenceZ95 = 1.96;
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
-        PropertyNameCaseInsensitive = true
-    };
+    private readonly IScorePredictionRepository _predictionRepo;
+    private readonly IMockExamRepository _mockExamRepo;
+    private readonly IExamSubmissionRepository _examSubmissionRepo;
+    private readonly IMistakeNotebookRepository _mistakeRepo;
+    private readonly ILearningProfileRepository _learningProfileRepo;
+    private readonly IContentGrpcClient _contentGrpc;
+    private readonly IIdentityGrpcClient? _identityGrpc;
+    private readonly ILearningRoadmapRepository? _roadmapRepo;
+    private readonly ILogger<RecalculatePredictionCommandHandler> _logger;
 
     public RecalculatePredictionCommandHandler(
-        IScorePredictionRepository predictionRepository,
-        IMockExamRepository mockExamRepository,
-        IExamSubmissionRepository examSubmissionRepository,
-        IMistakeNotebookRepository mistakeRepository,
-        ILearningProfileRepository learningProfileRepository,
-        IContentGrpcClient contentGrpcClient)
+        IScorePredictionRepository predictionRepo,
+        IMockExamRepository mockExamRepo,
+        IExamSubmissionRepository examSubmissionRepo,
+        IMistakeNotebookRepository mistakeRepo,
+        ILearningProfileRepository learningProfileRepo,
+        IContentGrpcClient contentGrpc,
+        ILogger<RecalculatePredictionCommandHandler>? logger = null,
+        IIdentityGrpcClient? identityGrpc = null,
+        ILearningRoadmapRepository? roadmapRepo = null)
     {
-        _predictionRepository = predictionRepository;
-        _mockExamRepository = mockExamRepository;
-        _examSubmissionRepository = examSubmissionRepository;
-        _mistakeRepository = mistakeRepository;
-        _learningProfileRepository = learningProfileRepository;
-        _contentGrpcClient = contentGrpcClient;
+        _predictionRepo = predictionRepo;
+        _mockExamRepo = mockExamRepo;
+        _examSubmissionRepo = examSubmissionRepo;
+        _mistakeRepo = mistakeRepo;
+        _learningProfileRepo = learningProfileRepo;
+        _contentGrpc = contentGrpc;
+        _identityGrpc = identityGrpc;
+        _roadmapRepo = roadmapRepo;
+        _logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<RecalculatePredictionCommandHandler>.Instance;
     }
 
     public async Task<Result<RecalculatePredictionResponseDto>> Handle(
         RecalculatePredictionCommand command,
         CancellationToken cancellationToken)
     {
-        Guid studentId = command.Request?.StudentId.HasValue == true && command.Request.StudentId.Value != Guid.Empty
-            ? command.Request.StudentId.Value
-            : command.EffectiveStudentId;
+        var studentId = command.EffectiveStudentId;
+        var req = command.Request ?? new RecalculatePredictionRequestDto();
+        var timeBudgetHours = req.TimeBudgetHours is > 0
+            ? Math.Round(Math.Clamp(req.TimeBudgetHours.Value, 1.0, 40.0), 1)
+            : DefaultTimeBudgetHours;
 
-        if (studentId == Guid.Empty)
+        var previousPrediction = await _predictionRepo.GetLatestByStudentIdAsync(studentId, cancellationToken);
+        var profiles = (await _learningProfileRepo.GetByStudentIdAsync(studentId, cancellationToken))?.ToList()
+                       ?? new List<LearningProfile>();
+        var submissions = (await _examSubmissionRepo.GetSummariesByStudentIdAsync(studentId, cancellationToken))?.ToList();
+        if (submissions == null || submissions.Count == 0)
         {
-            return Result<RecalculatePredictionResponseDto>.Failure(
-                Error.Unauthorized("Auth.StudentIdRequired", "Không tìm thấy định danh học sinh (cần truyền header X-User-Id hoặc trường student_id)."));
+            submissions = (await _examSubmissionRepo.GetByStudentIdAsync(studentId, cancellationToken))?.ToList();
+        }
+        submissions ??= new List<ExamSubmission>();
+
+        if (req.ReferenceSubmissionId.HasValue && _mockExamRepo != null)
+        {
+            var refSub = await _mockExamRepo.GetByIdAsync(req.ReferenceSubmissionId.Value, cancellationToken);
+            if (refSub != null && submissions.All(s => s.SubmissionId != refSub.SubmissionId))
+            {
+                submissions.Add(refSub);
+            }
         }
 
-        var previousPrediction = await _predictionRepository.GetLatestByStudentIdAsync(studentId, cancellationToken);
-        int targetScore = previousPrediction?.TargetScore ?? 850;
+        var targetScore = await ResolveTargetScoreAsync(studentId, previousPrediction, cancellationToken);
+        var (predictedScore, sem) = ComputePredictedScoreAndSem(submissions, profiles, previousPrediction);
 
-        string source = string.IsNullOrWhiteSpace(command.Request?.TriggerSource)
-            ? "MOCK_EXAM"
-            : command.Request.TriggerSource.Trim().ToUpperInvariant();
-
-        // 1. Ước lượng điểm dự báo dựa trên bài nộp tham chiếu (ReferenceSubmission) hoặc bài thi mới nhất
-        int predictedScore;
-        if (command.Request?.ReferenceSubmissionId.HasValue == true && command.Request.ReferenceSubmissionId.Value != Guid.Empty)
-        {
-            var refSub = await _mockExamRepository.GetByIdAsync(command.Request.ReferenceSubmissionId.Value, cancellationToken);
-            if (refSub != null && refSub.TotalQuestions > 0)
-            {
-                // Chuẩn hóa điểm bài thi sang thang điểm chuẩn ĐGNL 1200
-                predictedScore = (int)Math.Round(((double)refSub.TotalCorrect / refSub.TotalQuestions) * 1200);
-            }
-            else
-            {
-                predictedScore = previousPrediction?.PredictedScore ?? 800;
-            }
-        }
-        else
-        {
-            int baseScore;
-            if (previousPrediction?.PredictedScore.HasValue == true)
-            {
-                baseScore = previousPrediction.PredictedScore.Value;
-            }
-            else
-            {
-                var studentSubs = await _examSubmissionRepository.GetByStudentIdAsync(studentId, cancellationToken);
-                var latestCompletedSub = studentSubs
-                    .Where(s => s.TotalQuestions > 0)
-                    .OrderByDescending(s => s.CompletedAt)
-                    .FirstOrDefault();
-
-                if (latestCompletedSub != null)
-                {
-                    int scaled = latestCompletedSub.TotalScore > 100
-                        ? latestCompletedSub.TotalScore
-                        : (int)Math.Round(((double)latestCompletedSub.TotalCorrect / latestCompletedSub.TotalQuestions) * 1200);
-                    baseScore = Math.Clamp(scaled, 300, 1200);
-                }
-                else
-                {
-                    baseScore = 800;
-                }
-            }
-
-            // Tự động gia tăng điểm dự báo khi học sinh đã hoàn thành các bài tập bù điểm trong toa thuốc
-            if (previousPrediction != null && !string.IsNullOrWhiteSpace(previousPrediction.PrescriptionItems))
-            {
-                try
-                {
-                    var prevItems = JsonSerializer.Deserialize<List<PrescriptionItemDto>>(previousPrediction.PrescriptionItems, JsonOptions);
-                    int remediedCount = prevItems?.Count(p => p.IsRemedied) ?? 0;
-                    if (remediedCount > 0)
-                    {
-                        baseScore = Math.Min(1200, baseScore + (remediedCount * 15));
-                    }
-                }
-                catch
-                {
-                    // Giữ nguyên baseScore nếu parse lỗi
-                }
-            }
-            predictedScore = baseScore;
-        }
-
-        // 2. Tính sai số chuẩn đo lường (SEM) & khoảng tin cậy 95%
-        double semScore = 24.5;
-        double confidenceRate = 0.95;
-        int minScore = Math.Max(0, (int)Math.Round(predictedScore - (1.96 * semScore)));
-        int maxScore = Math.Min(1200, (int)Math.Round(predictedScore + (1.96 * semScore)));
-
-        // 3. Tính thâm hụt điểm & trạng thái cân đối
-        int deficitScore = Math.Max(0, targetScore - predictedScore);
-        string status = deficitScore <= 0
+        var scoreMin = Math.Max(0, (int)Math.Round(predictedScore - ConfidenceZ95 * sem));
+        var scoreMax = Math.Min(1200, (int)Math.Round(predictedScore + ConfidenceZ95 * sem));
+        var deficitScore = Math.Max(0, targetScore - predictedScore);
+        var status = deficitScore == 0
             ? "ON_TRACK"
-            : deficitScore <= 30
-                ? "AT_RISK"
-                : "CRITICAL";
+            : (deficitScore > 50 ? "CRITICAL" : "AT_RISK");
 
-        // 4. Bốc động Toa thuốc bù điểm bằng giải thuật Knapsack ROI từ dữ liệu học tập thực tế
-        var newPrescriptions = await BuildDynamicPrescriptionsAsync(studentId, deficitScore, cancellationToken);
+        var candidateItems = await BuildWeaknessCandidatesAsync(studentId, profiles, cancellationToken);
+        var optimalPrescriptions = SelectOptimalKnapsackItems(candidateItems, timeBudgetHours);
+        var totalRecommendedHours = Math.Round(optimalPrescriptions.Sum(p => p.StudyHoursNeeded), 1);
 
-        var newPrediction = new ScorePrediction
+        var prediction = new ScorePrediction
         {
             PredictionId = Guid.NewGuid(),
             StudentId = studentId,
             PredictedScore = predictedScore,
-            PredictedScoreMin = minScore,
-            PredictedScoreMax = maxScore,
-            ConfidenceRate = confidenceRate,
+            PredictedScoreMin = scoreMin,
+            PredictedScoreMax = scoreMax,
+            ConfidenceRate = 0.95,
             TargetScore = targetScore,
             DeficitScore = deficitScore,
-            SemScore = semScore,
-            PrescriptionItems = JsonSerializer.Serialize(newPrescriptions, JsonOptions),
-            CalculationSource = source,
+            SemScore = sem,
+            PrescriptionItems = JsonSerializer.Serialize(optimalPrescriptions),
+            CalculationSource = string.IsNullOrWhiteSpace(req.TriggerSource) ? "MOCK_EXAM" : req.TriggerSource,
             CreatedAt = DateTime.UtcNow
         };
 
-        await _predictionRepository.AddAsync(newPrediction, cancellationToken);
+        await _predictionRepo.AddAsync(prediction, cancellationToken);
 
-        var response = new RecalculatePredictionResponseDto
+        _logger.LogInformation(
+            "[Flow 6] Recalculated prediction {PredictionId} for student {StudentId}: Predicted={Predicted} [{Min}-{Max}] SEM={Sem}, Target={Target}, Budget={Budget}h, Selected={Count}",
+            prediction.PredictionId, studentId, predictedScore, scoreMin, scoreMax, sem, targetScore, timeBudgetHours, optimalPrescriptions.Count);
+
+        return Result<RecalculatePredictionResponseDto>.Success(new RecalculatePredictionResponseDto
         {
-            PredictionId = newPrediction.PredictionId,
+            PredictionId = prediction.PredictionId,
             StudentId = studentId,
             PredictedScore = predictedScore,
-            ScoreRange = new ScoreRangeDto
-            {
-                Min = minScore,
-                Max = maxScore
-            },
-            SemScore = semScore,
-            ConfidenceRate = confidenceRate,
+            ScoreRange = new ScoreRangeDto { Min = scoreMin, Max = scoreMax },
+            SemScore = sem,
+            ConfidenceRate = 0.95,
+            TimeBudgetHours = timeBudgetHours,
+            TotalRecommendedHours = totalRecommendedHours,
             TargetScore = targetScore,
             DeficitScore = deficitScore,
             Status = status,
-            CalculationSource = source,
-            PrescriptionItemsCount = newPrescriptions.Count,
-            CreatedAt = newPrediction.CreatedAt
-        };
-
-        return Result<RecalculatePredictionResponseDto>.Success(response);
+            CalculationSource = prediction.CalculationSource,
+            PrescriptionItemsCount = optimalPrescriptions.Count,
+            CreatedAt = prediction.CreatedAt
+        });
     }
 
-    private async Task<List<PrescriptionItemDto>> BuildDynamicPrescriptionsAsync(
+    private async Task<int> ResolveTargetScoreAsync(
         Guid studentId,
-        int deficitScore,
+        ScorePrediction? previousPrediction,
         CancellationToken ct)
     {
-        var candidates = new List<PrescriptionItemDto>();
-
-        // Nạp cây kỹ năng từ Content Service để lấy tên kỹ năng chính xác
-        IReadOnlyList<SkillTreeNodeDto> skillsTree;
-        try
+        if (_identityGrpc != null)
         {
-            skillsTree = await _contentGrpcClient.GetSkillsTreeAsync(ct);
-        }
-        catch
-        {
-            skillsTree = new List<SkillTreeNodeDto>();
-        }
-
-        var skillDict = skillsTree.ToDictionary(s => s.SkillId, s => s.Name);
-
-        // Nguồn 1: Quét Sổ tay lỗi sai (MistakeNotebooks) của chính học sinh
-        var (unmasteredMistakes, _) = await _mistakeRepository.GetByFilterAsync(
-            studentId, skillId: null, cognitiveErrorTag: null, isMastered: false, pageIndex: 1, pageSize: 20, ct: ct);
-
-        if (unmasteredMistakes.Count > 0)
-        {
-            var mistakeGroups = unmasteredMistakes
-                .GroupBy(m => new { m.SkillId, PatternId = !string.IsNullOrWhiteSpace(m.PatternId) ? m.PatternId : $"PAT_{m.SkillId.ToString()[..8]}" })
-                .ToList();
-
-            foreach (var group in mistakeGroups)
+            try
             {
-                var first = group.First();
-                double errorDiscount = (first.CognitiveErrorTag == "CARELESS" || first.CognitiveErrorTag == "MISREAD_QUESTION") ? 0.6 : 1.0;
-                double studyHours = Math.Round(1.5 * errorDiscount, 1);
-                double delta = Math.Round(20.0 + (group.Count() * 2.5), 1);
-                double roi = Math.Round(delta / studyHours, 2);
-
-                string skillName = skillDict.TryGetValue(first.SkillId, out var sName) ? sName : "Kỹ năng cần bổ trợ";
-                string patternName = $"Khắc phục lỗi: {skillName}";
-
-                candidates.Add(new PrescriptionItemDto
+                var identityProfile = await _identityGrpc.GetStudentProfileAsync(studentId, ct);
+                if (identityProfile.Exists && identityProfile.TargetScore >= 400)
                 {
-                    PatternId = group.Key.PatternId,
-                    PatternName = patternName,
-                    SkillId = first.SkillId,
-                    DeltaScore = delta,
-                    StudyHoursNeeded = studyHours,
-                    RoiScore = roi,
-                    IsRemedied = false
-                });
+                    return Math.Clamp(identityProfile.TargetScore, 400, 1200);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "[Flow 6] Failed to resolve TargetScore from Identity gRPC for {StudentId}", studentId);
             }
         }
 
-        // Nguồn 2: Nếu chưa đủ dạng bài từ Sổ tay, quét Hồ sơ năng lực (LearningProfiles) của học sinh
-        if (candidates.Count < 2)
+        if (_roadmapRepo != null)
         {
-            var learningProfiles = await _learningProfileRepository.GetByStudentIdAsync(studentId, ct);
-            var weakProfiles = learningProfiles
-                .Where(p => p.MasteryScore < 0.70 && !candidates.Exists(c => c.SkillId == p.SkillId))
-                .OrderBy(p => p.MasteryScore)
-                .Take(3)
-                .ToList();
-
-            foreach (var wp in weakProfiles)
+            try
             {
-                string skillName = skillDict.TryGetValue(wp.SkillId, out var sName) ? sName : "Chuyên đề trọng tâm";
-                double studyHours = 1.8;
-                double delta = 25.0;
-                double roi = Math.Round(delta / studyHours, 2);
-
-                candidates.Add(new PrescriptionItemDto
+                var roadmap = await _roadmapRepo.GetActiveByStudentIdAsync(studentId, ct)
+                              ?? await _roadmapRepo.GetLatestByStudentIdAsync(studentId, ct);
+                if (roadmap != null && roadmap.TargetScore >= 400)
                 {
-                    PatternId = $"PAT_SKILL_{wp.SkillId.ToString()[..8].ToUpperInvariant()}",
-                    PatternName = $"Rèn luyện chuyên đề: {skillName}",
-                    SkillId = wp.SkillId,
-                    DeltaScore = delta,
-                    StudyHoursNeeded = studyHours,
-                    RoiScore = roi,
-                    IsRemedied = false
-                });
+                    return Math.Clamp(roadmap.TargetScore, 400, 1200);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "[Flow 6] Failed to resolve TargetScore from LearningRoadmap for {StudentId}", studentId);
             }
         }
 
-        // Nguồn 3: Fallback chuẩn nếu học sinh chưa có bất kỳ dữ liệu lỗi nào
-        if (candidates.Count == 0)
+        if (previousPrediction?.TargetScore is >= 400)
         {
-            candidates.Add(new PrescriptionItemDto
-            {
-                PatternId = "PAT_TOAN_LOGIC_01",
-                PatternName = "Quy nạp logic mệnh đề điều kiện",
-                SkillId = Guid.Parse("a0000001-0000-0000-0000-000000000007"),
-                DeltaScore = 25.5,
-                StudyHoursNeeded = 1.8,
-                RoiScore = 14.16,
-                IsRemedied = false
-            });
-            candidates.Add(new PrescriptionItemDto
-            {
-                PatternId = "PAT_HOA_PH_03",
-                PatternName = "Tính pH dung dịch đệm axit yếu",
-                SkillId = Guid.Parse("a0000001-0000-0000-0000-000000000010"),
-                DeltaScore = 20.0,
-                StudyHoursNeeded = 1.5,
-                RoiScore = 13.33,
-                IsRemedied = false
-            });
+            return Math.Clamp(previousPrediction.TargetScore.Value, 400, 1200);
         }
 
-        // Sắp xếp theo ROI giảm dần (Greedy Knapsack) và lấy tối đa 2-3 dạng bài tối ưu nhất
-        var selected = candidates
-            .OrderByDescending(c => c.RoiScore)
-            .Take(3)
+        return 900;
+    }
+
+    private static (int PredictedScore, double Sem) ComputePredictedScoreAndSem(
+        List<ExamSubmission> submissions,
+        List<LearningProfile> profiles,
+        ScorePrediction? previousPrediction)
+    {
+        var completed = submissions
+            .Where(s => s.TotalQuestions > 0 && (s.TotalScore > 0 || s.TotalCorrect > 0 ||
+                        s.Status.Contains("COMPLETED", StringComparison.OrdinalIgnoreCase) ||
+                        s.Status.Contains("GRADED", StringComparison.OrdinalIgnoreCase)))
+            .OrderByDescending(s => s.CompletedAt != default ? s.CompletedAt : s.StartedAt)
+            .Take(5)
             .ToList();
 
-        int rank = 1;
-        foreach (var item in selected)
+        double predicted;
+        int latestQuestions = 60;
+
+        if (completed.Count > 0)
         {
-            item.PriorityRank = rank++;
+            latestQuestions = Math.Max(20, completed[0].TotalQuestions);
+            double weightedSum = 0.0;
+            double totalWeight = 0.0;
+            var scaledScores = new List<double>(completed.Count);
+
+            for (int i = 0; i < completed.Count; i++)
+            {
+                var scaled = ScaleSubmissionScore(completed[i]);
+                scaledScores.Add(scaled);
+                double weight = Math.Pow(0.72, i);
+                weightedSum += scaled * weight;
+                totalWeight += weight;
+            }
+
+            predicted = totalWeight > 0 ? weightedSum / totalWeight : scaledScores[0];
+
+            // Tính SEM thực tế dựa trên sai số chuẩn nhị thức của đề + độ phân tán qua các lần thi
+            double p = Math.Clamp(predicted / 1200.0, 0.05, 0.95);
+            double itemSe = 420.0 * Math.Sqrt(p * (1.0 - p) / latestQuestions);
+
+            double empiricalSe = 0.0;
+            if (scaledScores.Count >= 2)
+            {
+                double mean = scaledScores.Average();
+                double variance = scaledScores.Sum(x => (x - mean) * (x - mean)) / (scaledScores.Count - 1);
+                empiricalSe = Math.Sqrt(variance) / Math.Sqrt(scaledScores.Count);
+            }
+
+            double combinedSem = empiricalSe > 0
+                ? (0.55 * itemSe + 0.45 * empiricalSe)
+                : itemSe;
+
+            return (
+                Math.Clamp((int)Math.Round(predicted), 100, 1200),
+                Math.Round(Math.Clamp(combinedSem, 10.0, 45.0), 1)
+            );
         }
 
-        return selected;
+        if (profiles.Count > 0)
+        {
+            double avgMastery = Math.Clamp(profiles.Average(pr => pr.MasteryScore), 0.1, 0.98);
+            predicted = Math.Clamp((int)Math.Round(avgMastery * 1200.0), 100, 1200);
+            double variance = profiles.Count >= 2
+                ? profiles.Sum(pr => Math.Pow((pr.MasteryScore - avgMastery) * 1200.0, 2)) / (profiles.Count - 1)
+                : 0.0;
+            double profileSe = profiles.Count >= 2
+                ? Math.Sqrt(variance) / Math.Sqrt(profiles.Count) * 0.25
+                : 24.0;
+            double itemSe = 420.0 * Math.Sqrt(avgMastery * (1.0 - avgMastery) / 60.0);
+            double sem = Math.Round(Math.Clamp(0.6 * itemSe + 0.4 * profileSe, 12.0, 45.0), 1);
+            return ((int)predicted, sem);
+        }
+
+        int fallbackScore = previousPrediction?.PredictedScore is > 0 ? previousPrediction.PredictedScore.Value : 650;
+        double fallbackSem = previousPrediction?.SemScore is > 0 ? previousPrediction.SemScore.Value : 26.0;
+        return (Math.Clamp(fallbackScore, 100, 1200), Math.Round(Math.Clamp(fallbackSem, 10.0, 45.0), 1));
+    }
+
+    private static double ScaleSubmissionScore(ExamSubmission s)
+    {
+        if (s.TotalQuestions > 0 && s.TotalCorrect >= 0)
+        {
+            if (s.TotalScore > 120 && s.TotalScore <= 1200)
+            {
+                return s.TotalScore;
+            }
+
+            return Math.Clamp((double)s.TotalCorrect / s.TotalQuestions * 1200.0, 0.0, 1200.0);
+        }
+
+        return Math.Clamp(s.TotalScore, 0.0, 1200.0);
+    }
+
+    private async Task<List<PrescriptionItemDto>> BuildWeaknessCandidatesAsync(
+        Guid studentId,
+        List<LearningProfile> profiles,
+        CancellationToken ct)
+    {
+        IReadOnlyList<SkillTreeNodeDto> skillTree = Array.Empty<SkillTreeNodeDto>();
+        try
+        {
+            skillTree = await _contentGrpc.GetSkillsTreeAsync(ct) ?? Array.Empty<SkillTreeNodeDto>();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[Flow 6] Failed to fetch SkillsTree from Content gRPC");
+        }
+
+        var skillLookup = skillTree.ToDictionary(s => s.SkillId, s => s);
+        var profileBySkill = profiles.GroupBy(p => p.SkillId).ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.LastUpdated).First().MasteryScore);
+
+        var (mistakes, _) = await _mistakeRepo.GetByFilterAsync(
+            studentId,
+            skillId: null,
+            cognitiveErrorTag: null,
+            isMastered: false,
+            pageIndex: 1,
+            pageSize: 20,
+            ct: ct);
+
+        var candidates = new Dictionary<Guid, PrescriptionItemDto>();
+
+        if (mistakes != null)
+        {
+            foreach (var group in mistakes.Where(m => m.SkillId != Guid.Empty).GroupBy(m => m.SkillId))
+            {
+                var skillId = group.Key;
+                var skillNode = skillLookup.TryGetValue(skillId, out var node) ? node : null;
+                var mastery = profileBySkill.TryGetValue(skillId, out var mScore) ? mScore : 0.45;
+                var errorCount = group.Count();
+                var weightFactor = skillNode != null && skillNode.Weight > 0 ? Math.Clamp(skillNode.Weight, 0.8, 1.5) : 1.0;
+
+                double deltaScore = Math.Round(Math.Clamp((12.0 + errorCount * 4.5 + (1.0 - mastery) * 18.0) * weightFactor, 10.0, 48.0), 1);
+                double hours = Math.Round(Math.Clamp(1.0 + errorCount * 0.4 + (1.0 - mastery) * 1.6, 1.0, 4.5) * 2.0) / 2.0;
+
+                var patternId = !string.IsNullOrWhiteSpace(group.First().PatternId) && group.First().PatternId != "STANDARD"
+                    ? group.First().PatternId
+                    : (skillNode?.DomainCode is { Length: > 0 } code ? $"{code}_{skillId.ToString()[..6].ToUpperInvariant()}" : $"SKILL_{skillId.ToString()[..8].ToUpperInvariant()}");
+
+                candidates[skillId] = new PrescriptionItemDto
+                {
+                    PatternId = patternId,
+                    PatternName = skillNode?.Name is { Length: > 0 } sName ? sName : $"Kỹ năng trọng tâm #{skillId.ToString()[..8]}",
+                    SkillId = skillId,
+                    DeltaScore = deltaScore,
+                    StudyHoursNeeded = hours,
+                    RoiScore = Math.Round(deltaScore / hours, 2),
+                    IsRemedied = false
+                };
+            }
+        }
+
+        foreach (var prof in profiles.Where(p => p.SkillId != Guid.Empty && p.MasteryScore < 0.78).OrderBy(p => p.MasteryScore))
+        {
+            if (candidates.ContainsKey(prof.SkillId))
+            {
+                continue;
+            }
+
+            var skillNode = skillLookup.TryGetValue(prof.SkillId, out var node) ? node : null;
+            var weightFactor = skillNode != null && skillNode.Weight > 0 ? Math.Clamp(skillNode.Weight, 0.8, 1.5) : 1.0;
+            double deltaScore = Math.Round(Math.Clamp((0.82 - prof.MasteryScore) * 42.0 * weightFactor, 8.0, 38.0), 1);
+            double hours = Math.Round(Math.Clamp(1.0 + (0.8 - prof.MasteryScore) * 3.5, 1.0, 4.5) * 2.0) / 2.0;
+
+            var patternId = skillNode?.DomainCode is { Length: > 0 } code
+                ? $"{code}_{prof.SkillId.ToString()[..6].ToUpperInvariant()}"
+                : $"SKILL_{prof.SkillId.ToString()[..8].ToUpperInvariant()}";
+
+            candidates[prof.SkillId] = new PrescriptionItemDto
+            {
+                PatternId = patternId,
+                PatternName = skillNode?.Name is { Length: > 0 } sName ? sName : $"Chuyên đề #{prof.SkillId.ToString()[..8]}",
+                SkillId = prof.SkillId,
+                DeltaScore = deltaScore,
+                StudyHoursNeeded = hours,
+                RoiScore = Math.Round(deltaScore / hours, 2),
+                IsRemedied = false
+            };
+        }
+
+        return candidates.Values.ToList();
+    }
+
+    /// <summary>
+    /// Giải bài toán Balo 0/1 Knapsack theo đơn vị 0.5 giờ nhằm tối đa hóa điểm cộng trong quỹ thời gian hiện có.
+    /// </summary>
+    public static List<PrescriptionItemDto> SelectOptimalKnapsackItems(
+        List<PrescriptionItemDto> candidates,
+        double timeBudgetHours,
+        int maxItems = 3)
+    {
+        if (candidates == null || candidates.Count == 0 || timeBudgetHours <= 0)
+        {
+            return new List<PrescriptionItemDto>();
+        }
+
+        int budgetUnits = Math.Max(1, (int)Math.Floor(timeBudgetHours * 2.0 + 1e-6));
+        int n = candidates.Count;
+        var weights = candidates.Select(c => Math.Max(1, (int)Math.Round(c.StudyHoursNeeded * 2.0))).ToArray();
+        var values = candidates.Select(c => c.DeltaScore).ToArray();
+
+        // DP[i, w] = max DeltaScore using first i items within w half-hour units (and keeping track of item count <= maxItems is handled by 2D or post-ranking if > maxItems)
+        var dp = new double[n + 1, budgetUnits + 1];
+        var keep = new bool[n + 1, budgetUnits + 1];
+
+        for (int i = 1; i <= n; i++)
+        {
+            int wItem = weights[i - 1];
+            double vItem = values[i - 1];
+            for (int w = 0; w <= budgetUnits; w++)
+            {
+                dp[i, w] = dp[i - 1, w];
+                if (wItem <= w && dp[i - 1, w - wItem] + vItem > dp[i, w] + 1e-6)
+                {
+                    dp[i, w] = dp[i - 1, w - wItem] + vItem;
+                    keep[i, w] = true;
+                }
+            }
+        }
+
+        var selected = new List<PrescriptionItemDto>();
+        int remW = budgetUnits;
+        for (int i = n; i >= 1 && remW > 0; i--)
+        {
+            if (keep[i, remW])
+            {
+                selected.Add(candidates[i - 1]);
+                remW -= weights[i - 1];
+            }
+        }
+
+        var ordered = selected
+            .OrderByDescending(x => x.RoiScore)
+            .ThenByDescending(x => x.DeltaScore)
+            .Take(maxItems)
+            .ToList();
+
+        for (int i = 0; i < ordered.Count; i++)
+        {
+            ordered[i].PriorityRank = i + 1;
+        }
+
+        return ordered;
     }
 }

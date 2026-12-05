@@ -748,6 +748,24 @@ public class SubmitDiagnosticCommandHandler : IRequestHandler<SubmitDiagnosticCo
             SkillPriors = skillPriorDtos
         };
 
+        try
+        {
+            await _mediator.Send(
+                new V_Eval_Practice_Service.Application.Features.Predictions.Commands.RecalculatePrediction.RecalculatePredictionCommand(
+                    submission.StudentId,
+                    new V_Eval_Practice_Service.Application.Features.Predictions.DTOs.RecalculatePredictionRequestDto
+                    {
+                        StudentId = submission.StudentId,
+                        TriggerSource = "DIAGNOSTIC_EXAM",
+                        ReferenceSubmissionId = submission.SubmissionId
+                    }),
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[Flow 6] Không thể tự động tính lại dự báo sau Diagnostic cho học sinh {StudentId}", submission.StudentId);
+        }
+
         return Result<SubmitDiagnosticResponseDto>.Success(responseDto);
     }
 

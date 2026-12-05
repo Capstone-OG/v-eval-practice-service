@@ -142,7 +142,17 @@ public class GetAlertsDashboardQueryHandler : IRequestHandler<GetAlertsDashboard
                 HandledBy = a.HandledBy,
                 ResolutionNotes = a.ResolutionNotes,
                 ResolvedAt = a.ResolvedAt,
-                CreatedAt = a.CreatedAt
+                CreatedAt = a.CreatedAt,
+                EscalatedAt = a.EscalatedAt,
+                EscalatedBy = a.EscalatedBy,
+                EscalationNotes = a.EscalationNotes,
+                CounselingDate = a.CounselingDate,
+                CounselingFormat = a.CounselingFormat,
+                CounselingLocation = a.CounselingLocation,
+                ProposedTargetScore = a.ProposedTargetScore,
+                CounselingStatus = a.CounselingStatus,
+                ParentConfirmedAt = a.ParentConfirmedAt,
+                ParentNotes = a.ParentNotes
             };
         }).ToList();
 

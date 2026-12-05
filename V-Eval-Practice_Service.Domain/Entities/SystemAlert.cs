@@ -44,4 +44,16 @@ public class SystemAlert
     /// Thời điểm kích hoạt cảnh báo
     /// </summary>
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    // Bàn giao Cấp 3 lên Quản lý cơ sở & Lịch Họp 3 Bên (Core Flow 6)
+    public DateTime? EscalatedAt { get; set; }
+    public Guid? EscalatedBy { get; set; }
+    public string? EscalationNotes { get; set; }
+    public DateTime? CounselingDate { get; set; }
+    public string? CounselingFormat { get; set; }
+    public string? CounselingLocation { get; set; }
+    public int? ProposedTargetScore { get; set; }
+    public string? CounselingStatus { get; set; }
+    public DateTime? ParentConfirmedAt { get; set; }
+    public string? ParentNotes { get; set; }
 }

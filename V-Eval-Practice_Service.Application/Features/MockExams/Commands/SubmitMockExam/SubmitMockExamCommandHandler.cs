@@ -23,6 +23,7 @@ public class SubmitMockExamCommandHandler : IRequestHandler<SubmitMockExamComman
     private readonly IClassEnrollmentRepository _classEnrollmentRepository;
     private readonly ILogger<SubmitMockExamCommandHandler> _logger;
     private readonly Application.Common.Interfaces.Services.IClassPromotionService? _classPromotionService;
+    private readonly ISender? _mediator;
 
     public SubmitMockExamCommandHandler(
         IMockExamRepository mockExamRepository,
@@ -32,7 +33,8 @@ public class SubmitMockExamCommandHandler : IRequestHandler<SubmitMockExamComman
         Application.Common.Interfaces.Services.IClassHeatmapAggregatorService aggregatorService,
         IClassEnrollmentRepository classEnrollmentRepository,
         ILogger<SubmitMockExamCommandHandler> logger,
-        Application.Common.Interfaces.Services.IClassPromotionService? classPromotionService = null)
+        Application.Common.Interfaces.Services.IClassPromotionService? classPromotionService = null,
+        ISender? mediator = null)
     {
         _mockExamRepository = mockExamRepository;
         _contentGrpcClient = contentGrpcClient;
@@ -42,6 +44,7 @@ public class SubmitMockExamCommandHandler : IRequestHandler<SubmitMockExamComman
         _classEnrollmentRepository = classEnrollmentRepository;
         _logger = logger;
         _classPromotionService = classPromotionService;
+        _mediator = mediator;
     }
 
     public async Task<Result<SubmitMockExamResponseDto>> Handle(
@@ -320,6 +323,28 @@ public class SubmitMockExamCommandHandler : IRequestHandler<SubmitMockExamComman
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "[Flow 2] Không thể đánh giá đề xuất nâng nhóm sau khi nộp bài {SubmissionId}", submission.SubmissionId);
+            }
+        }
+
+        // 9. Tự động tính lại dự báo 95% SEM & Toa bù điểm Knapsack ROI (Core Flow 6)
+        if (!isFlagged && _mediator != null)
+        {
+            try
+            {
+                await _mediator.Send(
+                    new V_Eval_Practice_Service.Application.Features.Predictions.Commands.RecalculatePrediction.RecalculatePredictionCommand(
+                        submission.StudentId,
+                        new V_Eval_Practice_Service.Application.Features.Predictions.DTOs.RecalculatePredictionRequestDto
+                        {
+                            StudentId = submission.StudentId,
+                            TriggerSource = "MOCK_EXAM",
+                            ReferenceSubmissionId = submission.SubmissionId
+                        }),
+                    cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "[Flow 6] Không thể tự động tính lại dự báo sau thi thử {SubmissionId}", submission.SubmissionId);
             }
         }
 

@@ -659,6 +659,16 @@ public class PracticeDbContext : DbContext
             entity.Property(e => e.ResolutionNotes).HasColumnName("resolution_notes");
             entity.Property(e => e.ResolvedAt).HasColumnName("resolved_at");
             entity.Property(e => e.CreatedAt).HasColumnName("created_at");
+            entity.Property(e => e.EscalatedAt).HasColumnName("escalated_at");
+            entity.Property(e => e.EscalatedBy).HasColumnName("escalated_by");
+            entity.Property(e => e.EscalationNotes).HasColumnName("escalation_notes");
+            entity.Property(e => e.CounselingDate).HasColumnName("counseling_date");
+            entity.Property(e => e.CounselingFormat).HasColumnName("counseling_format").HasMaxLength(30);
+            entity.Property(e => e.CounselingLocation).HasColumnName("counseling_location");
+            entity.Property(e => e.ProposedTargetScore).HasColumnName("proposed_target_score");
+            entity.Property(e => e.CounselingStatus).HasColumnName("counseling_status").HasMaxLength(50);
+            entity.Property(e => e.ParentConfirmedAt).HasColumnName("parent_confirmed_at");
+            entity.Property(e => e.ParentNotes).HasColumnName("parent_notes");
         });
 
         // ==========================================
