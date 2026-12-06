@@ -1,5 +1,13 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - PRACTICE SERVICE
 
+## [06/12/2026] - Mở Rộng Hiển Thị Thi Thử V-ACT 120 Câu Cho Giảng Viên 4 Miền
+
+- **Truy Vấn Thi Thử Theo Học Sinh Đang `ENROLLED` ([`MockExamRepository.cs`](../V-Eval-Practice_Service.Infrastructure/Persistence/Repositories/MockExamRepository.cs))**:
+  - Sửa điều kiện lọc `QueryMockSubmissionsAsync` từ `(!s.EnrolledClassId.HasValue && enrolledStudentIds.Contains(s.StudentId))` sang `enrolledStudentIds.Contains(s.StudentId)` để cả 4 giảng viên các lớp miền mà học sinh đang ghi danh (`ENROLLED`) đều xem được bài `MOCK_EXAM` 120 câu (thay vì chỉ hiển thị cho 1 lớp duy nhất gắn trong `EnrolledClassId`).
+- **Kiểm Thử**: `dotnet test` đạt **95/95 Passed** (`0` Failed, `0` Skipped).
+
+---
+
 ## [06/12/2026] - Đồng Bộ Thuật Toán Gom Nhóm Vi Mô Với Dữ Liệu Heatmap Thực Tế & Balanced K-Means
 
 - **Khử Lệch Dữ Liệu Ngoài Lớp ([`MicroGroupDomainHelper.cs`](../V-Eval-Practice_Service.Application/Common/Graph/MicroGroupDomainHelper.cs), [`AutoPartitionMicroGroupsCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/Classes/Commands/AutoPartitionMicroGroups/AutoPartitionMicroGroupsCommandHandler.cs), [`GetClassMicroGroupsQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Classes/Queries/GetClassMicroGroups/GetClassMicroGroupsQueryHandler.cs))**:

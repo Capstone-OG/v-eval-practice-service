@@ -1483,3 +1483,11 @@
 - **Knapsack Candidate Filtering, Distinct Session Resolution & History (`RecalculatePredictionCommandHandler.cs`, `GetPrescriptionSessionQueryHandler.cs`, `SubmitPrescriptionSessionCommandHandler.cs`, `SubmitPrescriptionSessionDtos.cs`, `GetStudentDashboardQueryHandler.cs`)**:
   - Prioritized weak skills with `QuestionCount >= 2` in `BuildWeaknessCandidatesAsync`, updated `GetPrescriptionSessionQueryHandler` to avoid single-question cross-subject fallback loops by rotating distinct matching skills (`>= 2` questions), returned `QuestionResults` (`SelectedOption`, `CorrectOption`, `IsCorrect`, `Explanation`), and persisted `KNAPSACK_PRACTICE` submissions to `ExamSubmissions` (excluded from 1200-scale V-ACT forecast calculations).
 - **Verification**: `dotnet test --no-restore --verbosity minimal` passed **87/87** tests (`0` failed, `0` skipped).
+
+---
+
+## [06/12/2026] - Multi-Domain Class Visibility for 120-Question V-ACT Mock Exams (`MockExamRepository.cs`)
+
+- **Cross-Domain Teacher Mock Exam Lookup (`MockExamRepository.cs`)**:
+  - Updated `QueryMockSubmissionsAsync` so `MOCK_EXAM` submissions are matched whenever the student holds an active `ENROLLED` record in `targetClassIds` (`enrolledStudentIds.Contains(s.StudentId)`), rather than restricting non-null `EnrolledClassId` submissions to a single domain class. This allows teachers across all 4 V-ACT subject classes to review full 120-question mock exam attempts and proctoring status for their enrolled students.
+- **Verification**: `dotnet test` passed **95/95** tests (`0` failed, `0` skipped).

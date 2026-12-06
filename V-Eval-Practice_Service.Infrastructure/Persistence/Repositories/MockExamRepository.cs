@@ -195,7 +195,7 @@ public class MockExamRepository : IMockExamRepository
 
             query = query.Where(s =>
                 (s.EnrolledClassId.HasValue && targetClassIds.Contains(s.EnrolledClassId.Value)) ||
-                (!s.EnrolledClassId.HasValue && enrolledStudentIds.Contains(s.StudentId)));
+                enrolledStudentIds.Contains(s.StudentId));
         }
 
         if (flaggedOnly)
