@@ -313,5 +313,249 @@ public class MicroGroupDomainScopingTests
         Assert.Equal("Sử dụng Ngôn ngữ - Cơ bản 01", result.Value[0].ClassName);
         Assert.Contains("Đọc hiểu Suy luận", result.Value[0].CommonWeakSkillNames);
     }
+
+    [Fact]
+    public async Task LoadScopedClassSkillProfiles_IgnoresOffClassProfilesAndMatchesHeatmapCells()
+    {
+        var classId = Guid.NewGuid();
+        var studentId = Guid.NewGuid();
+        var classSkill1 = Guid.NewGuid();
+        var classSkill2 = Guid.NewGuid();
+        var offClassSkill = Guid.NewGuid();
+
+        var skillDomainMap = new Dictionary<Guid, string>
+        {
+            [classSkill1] = StudentKMeansClusterer.CodeNatSci,
+            [classSkill2] = StudentKMeansClusterer.CodeNatSci,
+            [offClassSkill] = StudentKMeansClusterer.CodeNatSci
+        };
+        var skillNameMap = new Dictionary<Guid, string>
+        {
+            [classSkill1] = "Áp dụng định luật I nhiệt động lực học",
+            [classSkill2] = "Ăn mòn hoá học",
+            [offClassSkill] = "Điện dung tụ điện"
+        };
+
+        var heatmapRepo = new Mock<IClassHeatmapRepository>();
+        heatmapRepo.Setup(r => r.GetSummariesByClassIdAsync(classId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ClassHeatmapSummary>
+            {
+                new() { ClassId = classId, SkillId = classSkill1, SkillName = "Nhiệt động lực học", DomainCode = StudentKMeansClusterer.CodeNatSci },
+                new() { ClassId = classId, SkillId = classSkill2, SkillName = "Ăn mòn hoá học", DomainCode = StudentKMeansClusterer.CodeNatSci }
+            });
+        heatmapRepo.Setup(r => r.GetHeatmapsByClassIdAsync(classId, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ClassSkillHeatmap>
+            {
+                new() { ClassId = classId, StudentId = studentId, SkillId = classSkill1, PltValue = 0.32, DomainCode = StudentKMeansClusterer.CodeNatSci },
+                new() { ClassId = classId, StudentId = studentId, SkillId = classSkill2, PltValue = 0.77, DomainCode = StudentKMeansClusterer.CodeNatSci }
+            });
+
+        var profileRepo = new Mock<ILearningProfileRepository>();
+        profileRepo.Setup(r => r.GetByStudentIdsAsync(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<LearningProfile>
+            {
+                new() { StudentId = studentId, SkillId = offClassSkill, MasteryScore = 0.05 } // Kỹ năng ngoài lớp không được kéo % lớp xuống 15%
+            });
+
+        var (profilesByStudent, allowedSkillIds) = await MicroGroupDomainHelper.LoadScopedClassSkillProfilesAsync(
+            classId,
+            new[] { studentId },
+            StudentKMeansClusterer.CodeNatSci,
+            skillDomainMap,
+            profileRepo.Object,
+            heatmapRepo.Object,
+            CancellationToken.None);
+
+        Assert.Equal(2, allowedSkillIds.Count);
+        Assert.DoesNotContain(offClassSkill, allowedSkillIds);
+        Assert.Equal(2, profilesByStudent[studentId].Count);
+
+        var staleGroup = new ClassGroup
+        {
+            GroupId = Guid.NewGuid(),
+            ClassId = classId,
+            GroupName = "Nhóm 01 - Bàn trọng tâm: Điện dung tụ điện",
+            FocusArea = "Điện dung tụ điện",
+            CommonWeakSkillIds = System.Text.Json.JsonSerializer.Serialize(new[] { offClassSkill.ToString(), classSkill1.ToString() }),
+            Members = new List<ClassGroupMember> { new() { StudentId = studentId, GroupMemberId = Guid.NewGuid() } }
+        };
+
+        var dtos = MicroGroupDomainHelper.BuildGroupDtos(
+            new[] { staleGroup },
+            new Dictionary<Guid, string> { [studentId] = "Trần Ngọc Khánh Vy" },
+            profilesByStudent,
+            skillNameMap,
+            skillDomainMap,
+            StudentKMeansClusterer.CodeNatSci,
+            allowedSkillIds);
+
+        Assert.Single(dtos);
+        Assert.Equal(0.55, dtos[0].Members[0].Mastery); // (0.32 + 0.77) / 2 = 0.545 -> 0.55 thay vì bị kéo bởi 0.05 ngoài lớp
+        Assert.Equal(0.32, dtos[0].Members[0].FocusMastery); // Mức làm chủ đúng trên chuyên đề trọng tâm đang yếu
+        Assert.DoesNotContain("Điện dung", dtos[0].FocusArea);
+        Assert.Contains("Áp dụng định luật I nhiệt động lực học", dtos[0].FocusArea);
+    }
+
+    [Fact]
+    public void Partition_AlignsStrugglingStudentsWithWeakSkillAndSeparatesHighTierGroup()
+    {
+        var skill1 = Guid.NewGuid(); // Cột yếu nhất lớp < 50% ở 6 bạn yếu
+        var skill2 = Guid.NewGuid();
+        var skill3 = Guid.NewGuid();
+        var skillNameMap = new Dictionary<Guid, string>
+        {
+            [skill1] = "Áp dụng định luật I nhiệt động lực học",
+            [skill2] = "Ăn mòn hoá học",
+            [skill3] = "Bảo toàn electron"
+        };
+
+        var students = new List<StudentSkillProfileItem>();
+        var weakIds = new HashSet<Guid>();
+        for (int i = 0; i < 6; i++)
+        {
+            var id = Guid.NewGuid();
+            weakIds.Add(id);
+            students.Add(new StudentSkillProfileItem
+            {
+                StudentId = id,
+                DomainFeatures = new[] { 0.0, 0.0, 0.52, 0.0 },
+                SkillScores = new Dictionary<Guid, double>
+                {
+                    [skill1] = 0.32 + i * 0.03, // 32% .. 47%
+                    [skill2] = 0.55,
+                    [skill3] = 0.65
+                }
+            });
+        }
+        var strongIds = new HashSet<Guid>();
+        for (int i = 0; i < 6; i++)
+        {
+            var id = Guid.NewGuid();
+            strongIds.Add(id);
+            students.Add(new StudentSkillProfileItem
+            {
+                StudentId = id,
+                DomainFeatures = new[] { 0.0, 0.0, 0.73, 0.0 },
+                SkillScores = new Dictionary<Guid, double>
+                {
+                    [skill1] = 0.54 + i * 0.02, // 54% .. 64%
+                    [skill2] = 0.75,
+                    [skill3] = 0.88
+                }
+            });
+        }
+
+        var clusterer = new ClassMicroClusterer();
+        var groups = clusterer.Partition(
+            students,
+            skillNameMap,
+            preferredGroupSize: 4,
+            targetDomainCode: StudentKMeansClusterer.CodeNatSci);
+
+        Assert.Equal(3, groups.Count);
+        // Nhóm yếu nhất (Nhóm 01) phải chứa các bạn yếu nhất và nhận đúng trọng tâm Định luật I nhiệt động lực học
+        Assert.Contains(groups[0].StudentIds, id => weakIds.Contains(id));
+        Assert.Contains("Áp dụng định luật I nhiệt động lực học", groups[0].FocusArea);
+        // Nhóm cao nhất (Nhóm 03) chứa các bạn 70%+ và không lấy nhầm tên bàn trọng tâm yếu nhất lớp
+        Assert.True(groups[2].StudentIds.All(id => strongIds.Contains(id)));
+        Assert.DoesNotContain("Áp dụng định luật I", groups[2].FocusArea);
+    }
+
+    [Fact]
+    public void Partition_PrioritizesLowestCriticalSkillStudentsOverSparseOrHigherAvgProfiles()
+    {
+        var skill1 = Guid.NewGuid(); // Chuyên đề đỏ: Định luật I nhiệt động lực học
+        var skill2 = Guid.NewGuid();
+        var skill3 = Guid.NewGuid();
+        var skill4 = Guid.NewGuid();
+        var skill5 = Guid.NewGuid();
+        var skill6 = Guid.NewGuid();
+
+        var skillNameMap = new Dictionary<Guid, string>
+        {
+            [skill1] = "Áp dụng định luật I nhiệt động lực học $\\Delta U = A + Q$",
+            [skill2] = "Ăn mòn hoá học",
+            [skill3] = "Bảo toàn electron",
+            [skill4] = "Van't Hoff",
+            [skill5] = "Le Chatelier",
+            [skill6] = "Tốc độ phản ứng"
+        };
+
+        StudentSkillProfileItem MakeStudent(Guid id, double s1, double s2, double s3, double s4, double s5, double s6) => new()
+        {
+            StudentId = id,
+            DomainFeatures = new[] { 0.0, 0.0, (s1 + s2 + s3 + s4 + s5 + s6) / 6.0, 0.0 },
+            SkillScores = new Dictionary<Guid, double>
+            {
+                [skill1] = s1,
+                [skill2] = s2,
+                [skill3] = s3,
+                [skill4] = s4,
+                [skill5] = s5,
+                [skill6] = s6
+            }
+        };
+
+        var vy = Guid.NewGuid();    // 32% ở skill1 nhưng TB 64% -> trước đây bị đẩy khỏi Nhóm 01
+        var truc = Guid.NewGuid();  // 35% ở skill1, TB 62%
+        var quynh = Guid.NewGuid(); // 36% ở skill1, TB 61%
+        var diep = Guid.NewGuid();  // 41% ở skill1, TB 62%
+        var han = Guid.NewGuid();   // 43% ở skill1 nhưng TB 63% -> trước đây bị đẩy khỏi Nhóm 01
+        var nguyen = Guid.NewGuid(); // 47% ở skill1, TB 62%
+        var nguyenVanA = Guid.NewGuid(); // Chỉ có 1 kỹ năng 50% (chưa bị đỏ < 50%), TB 50%
+        var huy = Guid.NewGuid();
+        var thaoVy = Guid.NewGuid();
+        var yenNhi = Guid.NewGuid();
+        var giaHan = Guid.NewGuid();
+        var anhKiet = Guid.NewGuid();
+        var phuongNghi = Guid.NewGuid();
+        var thienAn = Guid.NewGuid();
+
+        var students = new List<StudentSkillProfileItem>
+        {
+            MakeStudent(quynh, 0.36, 0.55, 0.72, 0.63, 0.71, 0.67),
+            MakeStudent(nguyen, 0.47, 0.71, 0.53, 0.64, 0.74, 0.60),
+            MakeStudent(truc, 0.35, 0.72, 0.55, 0.62, 0.67, 0.79),
+            MakeStudent(diep, 0.41, 0.55, 0.63, 0.73, 0.70, 0.71),
+            MakeStudent(han, 0.43, 0.52, 0.65, 0.69, 0.77, 0.74),
+            MakeStudent(vy, 0.32, 0.77, 0.72, 0.59, 0.76, 0.66),
+            MakeStudent(huy, 0.50, 0.64, 0.64, 0.64, 0.68, 0.73),
+            MakeStudent(thaoVy, 0.58, 0.63, 0.70, 0.64, 0.60, 0.78),
+            MakeStudent(yenNhi, 0.57, 0.76, 0.71, 0.72, 0.67, 0.73),
+            MakeStudent(giaHan, 0.56, 0.66, 0.69, 0.78, 0.68, 0.84),
+            MakeStudent(anhKiet, 0.54, 0.70, 0.66, 0.72, 0.67, 0.94),
+            MakeStudent(phuongNghi, 0.52, 0.71, 0.70, 0.69, 0.75, 0.96),
+            MakeStudent(thienAn, 0.70, 0.77, 0.74, 0.67, 0.71, 0.89),
+            new()
+            {
+                StudentId = nguyenVanA,
+                DomainFeatures = new[] { 0.0, 0.0, 0.50, 0.0 },
+                SkillScores = new Dictionary<Guid, double> { [skill2] = 0.50 }
+            }
+        };
+
+        var clusterer = new ClassMicroClusterer();
+        var groups = clusterer.Partition(
+            students,
+            skillNameMap,
+            preferredGroupSize: 5,
+            targetDomainCode: StudentKMeansClusterer.CodeNatSci);
+
+        Assert.Equal(3, groups.Count);
+        // Nhóm 01 (5 em) phải gom đủ 5 em có điểm hổng nặng nhất (< 45%) thay vì bị Nguyễn Văn A chiếm chỗ
+        Assert.Equal(5, groups[0].StudentIds.Count);
+        Assert.Contains(vy, groups[0].StudentIds);
+        Assert.Contains(truc, groups[0].StudentIds);
+        Assert.Contains(quynh, groups[0].StudentIds);
+        Assert.Contains(diep, groups[0].StudentIds);
+        Assert.Contains(han, groups[0].StudentIds);
+        Assert.DoesNotContain(nguyenVanA, groups[0].StudentIds);
+        Assert.Equal(vy, groups[0].StudentIds[0]); // Vy (32%) yếu nhất được xếp đầu Nhóm 01
+
+        // Nhóm 03 (4 em) phải là nhóm giỏi nhất (70% - 75%)
+        Assert.Equal(4, groups[2].StudentIds.Count);
+        Assert.Contains(thienAn, groups[2].StudentIds);
+        Assert.Contains(phuongNghi, groups[2].StudentIds);
+    }
 }
 

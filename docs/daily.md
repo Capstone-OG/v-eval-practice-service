@@ -1,5 +1,18 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - PRACTICE SERVICE
 
+## [06/12/2026] - Đồng Bộ Thuật Toán Gom Nhóm Vi Mô Với Dữ Liệu Heatmap Thực Tế & Balanced K-Means
+
+- **Khử Lệch Dữ Liệu Ngoài Lớp ([`MicroGroupDomainHelper.cs`](../V-Eval-Practice_Service.Application/Common/Graph/MicroGroupDomainHelper.cs), [`AutoPartitionMicroGroupsCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/Classes/Commands/AutoPartitionMicroGroups/AutoPartitionMicroGroupsCommandHandler.cs), [`GetClassMicroGroupsQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Classes/Queries/GetClassMicroGroups/GetClassMicroGroupsQueryHandler.cs))**:
+  - Bổ sung `LoadScopedClassSkillProfilesAsync` đọc điểm trực tiếp từ `ClassSkillHeatmaps` + `LearningProfiles` lọc chặt theo tập `ClassHeatmapSummaries` của lớp, giúp `%` thành viên và danh sách kỹ năng yếu khớp 100% với bảng Heatmap (fallback về `LearningProfiles` miền khi lớp mới chưa có Heatmap).
+- **Balanced K-Means & Chuẩn Hóa Trọng Tâm `< 50%` ([`ClassMicroClusterer.cs`](../V-Eval-Practice_Service.Application/Common/Graph/ClassMicroClusterer.cs))**:
+  - Bỏ điền giả `0.50` và `Random(42)`, dùng Balanced K-Means 2 tầng ưu tiên tổng độ hổng `< 50%` (`ResolveWeakDeficit`) và kỹ năng thấp nhất (`ResolveStudentMinSkill`) kết hợp thành phần thiếu hụt từng kỹ năng trong hoán đổi cặp giảm SSE (giữ nguyên quota `3–5` em/bàn), đảm bảo các học sinh có chỉ số kỹ năng thấp nhất (như `32%` dù TB môn `64%`) không bị học sinh thiếu dữ liệu `50%` chiếm chỗ ở `Nhóm 01`; gắn trọng tâm ưu tiên kỹ năng `< 50%`.
+- **Đồng Bộ Điểm Trọng Tâm Bàn Học & Thứ Tự Thành Viên ([`MicroGroupDomainHelper.cs`](../V-Eval-Practice_Service.Application/Common/Graph/MicroGroupDomainHelper.cs), [`ClassMicroGroupDtos.cs`](../V-Eval-Practice_Service.Application/Features/Classes/DTOs/ClassMicroGroupDtos.cs))**:
+  - Bổ sung `FocusMastery` trên `ClassGroupMemberDto` tính theo đúng chuyên đề yếu trọng tâm của nhóm (`CommonWeakSkillIds`) trong khi giữ `Mastery` là điểm trung bình chung đã lọc theo lớp, và sắp xếp `Members` yếu -> khá (`FocusMastery ?? Mastery`) để DB/API trả về nhất quán.
+- **Kiểm Thử ([`MicroGroupDomainScopingTests.cs`](../V-Eval-Practice_Service.Tests/Features/Classes/MicroGroupDomainScopingTests.cs))**:
+  - Bổ sung kiểm chứng `FocusMastery` cùng 3 test hồi quy lọc ngoài lớp và ưu tiên nhóm học sinh có chỉ số `< 50%` thấp nhất vào `Nhóm 01`; `dotnet test` đạt **90/90 Passed** (`0` Failed, `0` Skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` đạt **0 Warning(s), 0 Error(s)**.
+
+---
+
 ## [06/12/2026] - Tái Thiết Kế Công Thức Học Phí: Bỏ Đánh Giá 85% & Video Record, Trừ Thẳng Buổi Đã Qua
 
 - **Đơn Giản Hóa Quy Tắc Tính Học Phí ([`TuitionQuoteCalculator.cs`](../V-Eval-Practice_Service.Application/Features/Payments/TuitionQuoteCalculator.cs), [`CreatePaymentLinkCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/Payments/Commands/CreatePaymentLink/CreatePaymentLinkCommandHandler.cs), [`PaymentDtos.cs`](../V-Eval-Practice_Service.Application/Features/Payments/DTOs/PaymentDtos.cs))**:

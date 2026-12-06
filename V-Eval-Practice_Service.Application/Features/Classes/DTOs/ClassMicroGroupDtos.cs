@@ -16,7 +16,8 @@ public record ClassGroupMemberDto(
     Guid StudentId,
     DateTime JoinedAt,
     string? Name = null,
-    double? Mastery = null
+    double? Mastery = null,
+    double? FocusMastery = null
 );
 
 public record ClassMicroGroupDto(
