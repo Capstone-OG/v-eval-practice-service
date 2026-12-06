@@ -250,7 +250,8 @@ public class GetStudentDashboardQueryHandler : IRequestHandler<GetStudentDashboa
             .Select(s =>
             {
                 bool isFullMock = s.ExamType == "MOCK_EXAM" || s.TotalQuestions >= 100;
-                string title = !string.IsNullOrWhiteSpace(s.MentorNotes) && s.ExamType == "DIAGNOSTIC"
+                string title = !string.IsNullOrWhiteSpace(s.MentorNotes) &&
+                               (s.ExamType == "DIAGNOSTIC" || s.ExamType == "KNAPSACK_PRACTICE")
                     ? s.MentorNotes!
                     : isFullMock
                         ? $"Đề Thi Thử ĐGNL ĐHQG-HCM Chuẩn Hóa ({s.TotalQuestions} Câu)"

@@ -26,6 +26,24 @@ public class ScorePredictionRepository : IScorePredictionRepository
             .FirstOrDefaultAsync(ct);
     }
 
+    public async Task<Dictionary<Guid, ScorePrediction>> GetLatestByStudentIdsAsync(
+        IEnumerable<Guid> studentIds,
+        CancellationToken ct = default)
+    {
+        var ids = studentIds.Distinct().ToList();
+        if (ids.Count == 0) return new Dictionary<Guid, ScorePrediction>();
+
+        var rows = await _context.ScorePredictions
+            .AsNoTracking()
+            .Where(p => ids.Contains(p.StudentId))
+            .OrderByDescending(p => p.CreatedAt)
+            .ToListAsync(ct);
+
+        return rows
+            .GroupBy(p => p.StudentId)
+            .ToDictionary(g => g.Key, g => g.First());
+    }
+
     public async Task<ScorePrediction?> GetByIdAsync(Guid predictionId, CancellationToken ct = default)
     {
         return await _context.ScorePredictions
