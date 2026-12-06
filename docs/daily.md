@@ -1,5 +1,15 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - PRACTICE SERVICE
 
+## [06/12/2026] - Tái Thiết Kế Công Thức Học Phí: Bỏ Đánh Giá 85% & Video Record, Trừ Thẳng Buổi Đã Qua
+
+- **Đơn Giản Hóa Quy Tắc Tính Học Phí ([`TuitionQuoteCalculator.cs`](../V-Eval-Practice_Service.Application/Features/Payments/TuitionQuoteCalculator.cs), [`CreatePaymentLinkCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/Payments/Commands/CreatePaymentLink/CreatePaymentLinkCommandHandler.cs), [`PaymentDtos.cs`](../V-Eval-Practice_Service.Application/Features/Payments/DTOs/PaymentDtos.cs))**:
+  - Loại bỏ hoàn toàn miễn giảm `>= 85%` (`ExemptSessions = 0`, `ExemptMasteryThreshold = 0`) và phí `video record` `20%` (`MakeupSessions = 0`, `MakeupUnitPrice = 0`); bổ sung `StartDate`/`EndDate` trên `TuitionQuoteResponseDto`.
+  - Khóa mới `0%` giữ nguyên giá `` `UnitPrice * TotalSessions` ``; khóa đang học trong ngưỡng `<= 30%` giảm giá đúng bằng `` `UnitPrice * PassedSessions` `` và chỉ thu `` `UnitPrice * RemainingSessions` ``.
+- **Kiểm Thử ([`TuitionQuoteAndFlow2Tests.cs`](../V-Eval-Practice_Service.Tests/Commands/Payments/TuitionQuoteAndFlow2Tests.cs))**:
+  - `dotnet test` đạt **87/87 Passed** (`0` Failed, `0` Skipped); `dotnet build V-Eval-Practice_Service.API.csproj` **0 Warning(s), 0 Error(s)**.
+
+---
+
 ## [05/12/2026] - Hoàn Thiện Workflow 3 Cấp Báo Cáo Câu Trả Lời Gia Sư AI (`Student -> Teacher -> Manager`)
 
 - **Chuyển Tiếp `interaction_id` Thật & Gỡ Fake Report Fallback ([`IAiTutorClient.cs`](../V-Eval-Practice_Service.Application/Common/Interfaces/IAiTutorClient.cs), [`AiTutorClient.cs`](../V-Eval-Practice_Service.Infrastructure/HttpClients/AiTutorClient.cs), [`AiTutorController.cs`](../V-Eval-Practice_Service.API/Controllers/AiTutorController.cs))**:

@@ -112,7 +112,9 @@ public record TuitionQuoteResponseDto(
     IReadOnlyList<TuitionSkillItemDto> ExemptSkills,
     IReadOnlyList<TuitionSkillItemDto> MakeupSkills,
     KMeansPlacementPreviewDto? PlacementPreview,
-    decimal? MakeupUnitPrice = null
+    decimal? MakeupUnitPrice = null,
+    DateOnly? StartDate = null,
+    DateOnly? EndDate = null
 );
 
 public record StudentPaymentItemDto(
