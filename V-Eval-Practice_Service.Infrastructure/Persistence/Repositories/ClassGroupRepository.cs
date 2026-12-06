@@ -23,6 +23,7 @@ public class ClassGroupRepository : IClassGroupRepository
 
     public async Task<IReadOnlyList<ClassGroup>> GetGroupsByClassIdAsync(Guid classId, CancellationToken ct = default)
     {
+        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
         return await _context.ClassGroups
             .Include(g => g.Members)
             .Where(g => g.ClassId == classId)
@@ -32,6 +33,7 @@ public class ClassGroupRepository : IClassGroupRepository
 
     public async Task<IReadOnlyList<ClassGroup>> GetAssignedGroupsByStudentIdAsync(Guid studentId, CancellationToken ct = default)
     {
+        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
         return await _context.ClassGroupMembers
             .AsNoTracking()
             .Include(m => m.Group)
@@ -46,6 +48,7 @@ public class ClassGroupRepository : IClassGroupRepository
 
     public async Task<ClassGroup?> GetGroupByIdAsync(Guid groupId, CancellationToken ct = default)
     {
+        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
         return await _context.ClassGroups
             .Include(g => g.Members)
             .FirstOrDefaultAsync(g => g.GroupId == groupId, ct);
@@ -53,6 +56,7 @@ public class ClassGroupRepository : IClassGroupRepository
 
     public async Task CreateGroupsAsync(IEnumerable<ClassGroup> groups, CancellationToken ct = default)
     {
+        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
         await _context.ClassGroups.AddRangeAsync(groups, ct);
         await _context.SaveChangesAsync(ct);
     }
@@ -89,6 +93,96 @@ public class ClassGroupRepository : IClassGroupRepository
         _logger.LogInformation("Assigned worksheet '{WorksheetTitle}' ({WorksheetId}) to micro-group {GroupId}",
             worksheetTitle, worksheetId, groupId);
         return true;
+    }
+
+    public async Task<bool> MoveMemberAsync(
+        Guid classId,
+        Guid studentId,
+        Guid targetGroupId,
+        CancellationToken ct = default)
+    {
+        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
+
+        bool targetGroupExists = await _context.ClassGroups
+            .AnyAsync(g => g.ClassId == classId && g.GroupId == targetGroupId, ct);
+        if (!targetGroupExists) return false;
+
+        var membership = await _context.ClassGroupMembers
+            .Include(m => m.Group)
+            .FirstOrDefaultAsync(m => m.StudentId == studentId && m.Group != null && m.Group.ClassId == classId, ct);
+        if (membership == null) return false;
+
+        if (membership.GroupId == targetGroupId) return true;
+
+        membership.GroupId = targetGroupId;
+        membership.JoinedAt = DateTime.UtcNow;
+        await _context.SaveChangesAsync(ct);
+
+        _logger.LogInformation("Moved student {StudentId} in class {ClassId} to micro-group {TargetGroupId}",
+            studentId, classId, targetGroupId);
+        return true;
+    }
+
+    public async Task<bool> SaveRemedialScheduleAsync(
+        Guid groupId,
+        string remedialScheduleJson,
+        CancellationToken ct = default)
+    {
+        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
+
+        var group = await _context.ClassGroups.FirstOrDefaultAsync(g => g.GroupId == groupId, ct);
+        if (group == null) return false;
+
+        group.RemedialScheduleJson = remedialScheduleJson;
+        await _context.SaveChangesAsync(ct);
+        _logger.LogInformation("Saved remedial schedule for micro-group {GroupId}", groupId);
+        return true;
+    }
+
+    public async Task<IReadOnlyList<ClassGroup>> GetScheduledGroupsByTeacherIdAsync(
+        Guid teacherId,
+        Guid? classId = null,
+        CancellationToken ct = default)
+    {
+        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
+
+        var query = _context.ClassGroups
+            .AsNoTracking()
+            .Include(g => g.Class)
+            .Include(g => g.Members)
+            .Where(g => g.Class != null
+                && !string.IsNullOrWhiteSpace(g.RemedialScheduleJson)
+                && (teacherId == Guid.Empty || g.Class.TeacherId == teacherId));
+
+        if (classId.HasValue && classId.Value != Guid.Empty)
+        {
+            query = query.Where(g => g.ClassId == classId.Value);
+        }
+
+        return await query
+            .OrderByDescending(g => g.CreatedAt)
+            .ToListAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<ClassGroup>> GetScheduledGroupsByStudentIdAsync(
+        Guid studentId,
+        CancellationToken ct = default)
+    {
+        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
+
+        return await _context.ClassGroupMembers
+            .AsNoTracking()
+            .Include(m => m.Group)
+                .ThenInclude(g => g!.Class)
+            .Include(m => m.Group)
+                .ThenInclude(g => g!.Members)
+            .Where(m => m.StudentId == studentId
+                && m.Group != null
+                && !string.IsNullOrWhiteSpace(m.Group.RemedialScheduleJson))
+            .Select(m => m.Group!)
+            .Distinct()
+            .OrderByDescending(g => g.CreatedAt)
+            .ToListAsync(ct);
     }
 
     public async Task<int> SaveChangesAsync(CancellationToken ct = default)

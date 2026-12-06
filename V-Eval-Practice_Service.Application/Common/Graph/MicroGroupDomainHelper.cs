@@ -297,6 +297,21 @@ public static class MicroGroupDomainHelper
         return (result, allowedSkillIds);
     }
 
+    public static GroupRemedialScheduleDto? ParseRemedialSchedule(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<GroupRemedialScheduleDto>(
+                json,
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public static List<ClassMicroGroupDto> BuildGroupDtos(
         IEnumerable<ClassGroup> groups,
         IReadOnlyDictionary<Guid, string> studentNames,
@@ -344,7 +359,6 @@ public static class MicroGroupDomainHelper
                 .Where(n => !string.IsNullOrEmpty(n))
                 .Select(n => n!)
                 .Distinct()
-                .Take(3)
                 .ToList();
 
             string storedFocusArea = g.FocusArea ?? string.Empty;
@@ -375,7 +389,9 @@ public static class MicroGroupDomainHelper
             var weakSkillGuids = filteredWeakIds
                 .Select(idStr => Guid.TryParse(idStr, out var gid) ? gid : Guid.Empty)
                 .Where(gid => gid != Guid.Empty)
-                .ToHashSet();
+                .ToList();
+            var primaryFocusSkillSet = weakSkillGuids.Take(2).ToHashSet();
+            var allWeakSkillSet = weakSkillGuids.ToHashSet();
 
             var memberDtos = g.Members.Select(m =>
                 {
@@ -392,12 +408,20 @@ public static class MicroGroupDomainHelper
                         if (scoped.Count > 0)
                         {
                             mastery = Math.Round(scoped.Average(p => p.MasteryScore), 2);
-                            if (weakSkillGuids.Count > 0)
+                            if (primaryFocusSkillSet.Count > 0)
                             {
-                                var focusScores = scoped.Where(p => weakSkillGuids.Contains(p.SkillId)).ToList();
-                                if (focusScores.Count > 0)
+                                var primaryScores = scoped.Where(p => primaryFocusSkillSet.Contains(p.SkillId)).ToList();
+                                if (primaryScores.Count > 0)
                                 {
-                                    focusMastery = Math.Round(focusScores.Average(p => p.MasteryScore), 2);
+                                    focusMastery = Math.Round(primaryScores.Average(p => p.MasteryScore), 2);
+                                }
+                                else
+                                {
+                                    var anyWeakScores = scoped.Where(p => allWeakSkillSet.Contains(p.SkillId)).ToList();
+                                    if (anyWeakScores.Count > 0)
+                                    {
+                                        focusMastery = Math.Round(anyWeakScores.Average(p => p.MasteryScore), 2);
+                                    }
                                 }
                             }
                         }
@@ -430,7 +454,8 @@ public static class MicroGroupDomainHelper
                 CreatedAt: g.CreatedAt,
                 MemberCount: g.Members.Count,
                 Members: memberDtos,
-                CommonWeakSkillNames: weakNames
+                CommonWeakSkillNames: weakNames,
+                RemedialSchedule: ParseRemedialSchedule(g.RemedialScheduleJson)
             );
         }).ToList();
     }

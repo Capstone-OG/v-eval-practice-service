@@ -63,10 +63,29 @@ public class ClassMicroClusterer : IClassMicroClusterer
         int n = students.Count;
 
         // 1. Tính các chỉ số đánh giá mức độ hổng kiến thức (< 50%) và năng lực tổng quát
+        // Tách riêng kỹ năng cả lớp cùng làm (>= max(2, 25% sĩ số)) và kỹ năng lẻ chỉ 1–2 em mới chạm tới (nhiễu chẩn đoán 0%)
         int targetSlot = MicroGroupDomainHelper.GetDomainSlotIndex(targetDomainCode);
+        var skillAssessedCounts = students
+            .SelectMany(s => s.SkillScores.Keys)
+            .GroupBy(id => id)
+            .ToDictionary(g => g.Key, g => g.Count());
+        int sharedSkillThreshold = n >= 4 ? Math.Max(2, (int)Math.Ceiling(n * 0.25)) : 1;
+        bool hasClassSharedSkills = skillAssessedCounts.Values.Any(cnt => cnt >= sharedSkillThreshold);
+
         double ResolveStudentBaseline(StudentSkillProfileItem s)
         {
-            if (s.SkillScores.Count > 0) return s.SkillScores.Values.Average();
+            if (s.SkillScores.Count > 0)
+            {
+                if (hasClassSharedSkills)
+                {
+                    var sharedVals = s.SkillScores
+                        .Where(kv => skillAssessedCounts.TryGetValue(kv.Key, out var c) && c >= sharedSkillThreshold)
+                        .Select(kv => kv.Value)
+                        .ToList();
+                    if (sharedVals.Count > 0) return sharedVals.Average();
+                }
+                return s.SkillScores.Values.Average();
+            }
             if (targetSlot >= 0) return s.DomainFeatures[targetSlot];
             return s.DomainFeatures.Average();
         }
@@ -78,11 +97,22 @@ public class ClassMicroClusterer : IClassMicroClusterer
             {
                 return focusScore;
             }
-            if (s.SkillScores.Count > 0) return s.SkillScores.Values.Min();
+            if (s.SkillScores.Count > 0)
+            {
+                if (hasClassSharedSkills)
+                {
+                    var sharedVals = s.SkillScores
+                        .Where(kv => skillAssessedCounts.TryGetValue(kv.Key, out var c) && c >= sharedSkillThreshold)
+                        .Select(kv => kv.Value)
+                        .ToList();
+                    if (sharedVals.Count > 0) return sharedVals.Min();
+                }
+                return s.SkillScores.Values.Min();
+            }
             return ResolveStudentBaseline(s);
         }
 
-        double ResolveWeakDeficit(StudentSkillProfileItem s)
+        double ResolveSharedWeakDeficit(StudentSkillProfileItem s)
         {
             if (hasExplicitFocus && focusSkillId.HasValue && focusSkillId.Value != Guid.Empty
                 && s.SkillScores.TryGetValue(focusSkillId.Value, out var focusScore))
@@ -92,9 +122,11 @@ public class ClassMicroClusterer : IClassMicroClusterer
             if (s.SkillScores.Count > 0)
             {
                 double sum = 0.0;
-                foreach (var val in s.SkillScores.Values)
+                foreach (var kv in s.SkillScores)
                 {
-                    if (val < 0.50) sum += 0.50 - val;
+                    bool isShared = !hasClassSharedSkills
+                        || (skillAssessedCounts.TryGetValue(kv.Key, out var c) && c >= sharedSkillThreshold);
+                    if (isShared && kv.Value < 0.50) sum += 0.50 - kv.Value;
                 }
                 if (sum > 0.0) return sum;
             }
@@ -102,12 +134,28 @@ public class ClassMicroClusterer : IClassMicroClusterer
             return fallback < 0.50 ? (0.50 - fallback) : 0.0;
         }
 
-        // Sắp xếp 2 tầng tất định:
-        // - Tầng 1: Học sinh có chuyên đề < 50% (WeakDeficit > 0) xếp trước theo độ hổng giảm dần -> kỹ năng yếu nhất tăng dần
-        // - Tầng 2: Học sinh đạt >= 50% ở mọi chuyên đề đã làm xếp tiếp theo điểm trung bình (Baseline) tăng dần
+        double ResolveWeakDeficit(StudentSkillProfileItem s)
+        {
+            double shared = ResolveSharedWeakDeficit(s);
+            if (shared > 0.0) return shared;
+            if (!hasClassSharedSkills || s.SkillScores.Count == 0) return shared;
+
+            double sparseSum = 0.0;
+            foreach (var kv in s.SkillScores)
+            {
+                if (kv.Value < 0.50) sparseSum += (0.50 - kv.Value) * 0.15;
+            }
+            return sparseSum;
+        }
+
+        // Sắp xếp đa tầng tất định:
+        // - Tầng 1: Học sinh hổng kỹ năng chung của lớp (< 50%) đi đầu theo độ hổng giảm dần -> kỹ năng yếu nhất tăng dần
+        // - Tầng 2: Học sinh không hổng kỹ năng chung xếp theo tổng độ hổng -> điểm trung bình (Baseline) tăng dần
         List<StudentSkillProfileItem> OrderStudentsByRemedialPriority(IEnumerable<StudentSkillProfileItem> source) =>
             source
-                .OrderByDescending(s => ResolveWeakDeficit(s) > 0.0)
+                .OrderByDescending(s => ResolveSharedWeakDeficit(s) > 0.0)
+                .ThenByDescending(ResolveSharedWeakDeficit)
+                .ThenByDescending(s => ResolveWeakDeficit(s) > 0.0)
                 .ThenByDescending(ResolveWeakDeficit)
                 .ThenBy(s => ResolveWeakDeficit(s) > 0.0 ? ResolveStudentMinSkill(s) : ResolveStudentBaseline(s))
                 .ThenBy(ResolveStudentMinSkill)
@@ -172,10 +220,15 @@ public class ClassMicroClusterer : IClassMicroClusterer
             foreach (var skId in allSkillIds)
             {
                 bool hasScore = s.SkillScores.TryGetValue(skId, out var val);
+                bool isSharedSkill = !hasClassSharedSkills
+                    || (skillAssessedCounts.TryGetValue(skId, out var cnt) && cnt >= sharedSkillThreshold);
+                double skillScale = isSharedSkill ? 1.0 : 0.25;
                 // Nếu học sinh chưa làm kỹ năng này, giữ theo baseline thực tế của chính học sinh đó
-                vec.Add(hasScore ? val : baseline);
-                // Thành phần hổng chuyên đề (< 50%) giúp học sinh hổng cùng chuyên đề gom về chung bàn
-                double perSkillDeficitWeight = hasExplicitFocus && focusSkillId == skId ? 4.0 : 2.5;
+                vec.Add((hasScore ? val : baseline) * skillScale);
+                // Thành phần hổng chuyên đề (< 50%) giúp học sinh hổng cùng chuyên đề chung gom về chung bàn
+                double perSkillDeficitWeight = hasExplicitFocus && focusSkillId == skId
+                    ? 4.0
+                    : (isSharedSkill ? 2.5 : 0.35);
                 vec.Add(hasScore && val < 0.50 ? (0.50 - val) * perSkillDeficitWeight : 0.0);
             }
             featureVectors.Add(vec.ToArray());
@@ -342,25 +395,38 @@ public class ClassMicroClusterer : IClassMicroClusterer
                 ? s.SkillScores.Values.Average()
                 : (targetSlot >= 0 ? s.DomainFeatures[targetSlot] : s.DomainFeatures.Average()));
 
+        int minGroupCoverage = Math.Min(2, memberStudents.Count);
         var allSkillsInGroup = memberStudents
             .SelectMany(s => s.SkillScores)
             .GroupBy(kv => kv.Key)
             .Select(g => new
             {
                 SkillId = g.Key,
+                AssessedCount = g.Count(),
+                StrugglingCount = g.Count(x => x.Value < 0.50),
+                IsSharedInGroup = g.Count() >= minGroupCoverage,
                 AvgScore = g.Average(x => x.Value),
                 Below50Rate = g.Count(x => x.Value < 0.50) / (double)g.Count()
             })
-            .OrderBy(x => x.AvgScore)
+            .OrderByDescending(x => x.IsSharedInGroup)
+            .ThenByDescending(x => x.StrugglingCount)
+            .ThenBy(x => x.AvgScore)
             .ThenByDescending(x => x.Below50Rate)
             .ToList();
 
         var criticalWeakSkills = allSkillsInGroup
             .Where(x => x.AvgScore < 0.50 || x.Below50Rate >= 0.40)
             .ToList();
+        var sharedCriticalWeakSkills = criticalWeakSkills
+            .Where(x => x.IsSharedInGroup)
+            .ToList();
 
-        var weakSkills = criticalWeakSkills.Count > 0
-            ? criticalWeakSkills
+        var effectiveCriticalSkills = sharedCriticalWeakSkills.Count > 0
+            ? sharedCriticalWeakSkills
+            : criticalWeakSkills;
+
+        var weakSkills = effectiveCriticalSkills.Count > 0
+            ? effectiveCriticalSkills
             : (groupOverallAvg < 0.68
                 ? allSkillsInGroup.Where(x => x.AvgScore < 0.60).ToList()
                 : new());

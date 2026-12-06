@@ -14,9 +14,12 @@ using V_Eval_Practice_Service.Application.Features.Classes.Commands.AssignTeache
 using V_Eval_Practice_Service.Application.Features.Classes.Commands.AutoClusterThematicClasses;
 using V_Eval_Practice_Service.Application.Features.Classes.Commands.AutoPartitionMicroGroups;
 using V_Eval_Practice_Service.Application.Features.Classes.Commands.ForceAggregateHeatmap;
+using V_Eval_Practice_Service.Application.Features.Classes.Commands.MoveMicroGroupMember;
+using V_Eval_Practice_Service.Application.Features.Classes.Commands.ScheduleMicroGroupRemedial;
 using V_Eval_Practice_Service.Application.Features.Classes.DTOs;
 using V_Eval_Practice_Service.Application.Features.Classes.Queries.GetClassHeatmap;
 using V_Eval_Practice_Service.Application.Features.Classes.Queries.GetClassMicroGroups;
+using V_Eval_Practice_Service.Application.Features.Classes.Queries.GetRemedialSessions;
 using V_Eval_Practice_Service.Application.Features.Classes.Queries.GetStudentMicroWorksheets;
 using V_Eval_Practice_Service.Application.Features.Schedules.DTOs;
 
@@ -296,6 +299,72 @@ public class ClassesController : ApiControllerBase
         );
 
         var result = await Mediator.Send(command);
+        return HandleResult(result);
+    }
+
+    /// <summary>
+    /// Chuyển học sinh sang bàn học vi mô khác và lưu xuống CSDL
+    /// </summary>
+    [HttpPost("{classId:guid}/micro-groups/move-member")]
+    [ProducesResponseType(typeof(List<ClassMicroGroupDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> MoveMicroGroupMember(
+        Guid classId,
+        [FromBody] MoveMicroGroupMemberRequestDto request)
+    {
+        var result = await Mediator.Send(new MoveMicroGroupMemberCommand(classId, request.StudentId, request.TargetGroupId));
+        return HandleResult(result);
+    }
+
+    /// <summary>
+    /// Lưu lịch buổi phụ đạo cho nhóm học tập vi mô xuống CSDL
+    /// </summary>
+    [HttpPost("{classId:guid}/micro-groups/{groupId:guid}/schedule")]
+    [ProducesResponseType(typeof(GroupRemedialScheduleDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ScheduleMicroGroupRemedial(
+        Guid classId,
+        Guid groupId,
+        [FromBody] ScheduleMicroGroupRemedialRequestDto request)
+    {
+        var result = await Mediator.Send(new ScheduleMicroGroupRemedialCommand(classId, groupId, request));
+        return HandleResult(result);
+    }
+
+    /// <summary>
+    /// Lấy danh sách lịch buổi phụ đạo các nhóm vi mô của giảng viên từ CSDL
+    /// </summary>
+    [HttpGet("teacher/remedial-sessions")]
+    [ProducesResponseType(typeof(List<ClassMicroRemedialSessionDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetTeacherRemedialSessions(
+        [FromQuery] Guid? teacherId = null,
+        [FromQuery] Guid? classId = null)
+    {
+        Guid resolvedTeacherId = teacherId ?? Guid.Empty;
+        if (resolvedTeacherId == Guid.Empty)
+        {
+            var userIdRaw = User?.FindFirst(ClaimTypes.NameIdentifier)?.Value
+                ?? User?.FindFirst("sub")?.Value
+                ?? User?.FindFirst("userId")?.Value;
+            if (Guid.TryParse(userIdRaw, out var parsedUid))
+            {
+                resolvedTeacherId = parsedUid;
+            }
+        }
+
+        var result = await Mediator.Send(new GetTeacherRemedialSessionsQuery(resolvedTeacherId, classId));
+        return HandleResult(result);
+    }
+
+    /// <summary>
+    /// Lấy danh sách lịch buổi phụ đạo nhóm vi mô của một học sinh từ CSDL
+    /// </summary>
+    [HttpGet("student/{studentId:guid}/remedial-sessions")]
+    [ProducesResponseType(typeof(List<ClassMicroRemedialSessionDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetStudentRemedialSessions(Guid studentId)
+    {
+        var result = await Mediator.Send(new GetStudentRemedialSessionsQuery(studentId));
         return HandleResult(result);
     }
 
