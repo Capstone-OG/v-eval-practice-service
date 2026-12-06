@@ -1,14 +1,11 @@
-# CẬP NHẬT TIẾN ĐỘ (UPDATE) - V-EVAL PRACTICE SERVICE
+# CẬP NHẬT TIẾN ĐỘ - V-EVAL PRACTICE SERVICE
 
-## [06/12/2026] - Tái Thiết Kế Công Thức Học Phí: Bỏ Miễn Giảm 85% & Video Record, Trừ Thẳng Buổi Đã Qua
+## [06/12/2026] - Tối Ưu Cảnh Báo Sớm, Đồng Bộ Cơ Sở Duyệt Lộ Trình & Hoàn Thiện Luồng Knapsack ROI
 
-- **Đơn Giản Hóa Báo Giá Học Phí ([TuitionQuoteCalculator.cs](./V-Eval-Practice_Service.Application/Features/Payments/TuitionQuoteCalculator.cs), [CreatePaymentLinkCommandHandler.cs](./V-Eval-Practice_Service.Application/Features/Payments/Commands/CreatePaymentLink/CreatePaymentLinkCommandHandler.cs))**:
-  - Bỏ hoàn toàn logic tính buổi miễn `>= 85%` (`ExemptSessions = 0`, `ExemptSkills = []`) và bỏ hoàn toàn phụ thu `video record` cho buổi đã qua (`MakeupSessions = 0`, `MakeupUnitPrice = 0`, `MakeupSkills = []`).
-  - Chuẩn hóa công thức:
-    - Khóa mới (`0%` tiến độ, `PassedSessions = 0`): tính **nguyên giá** `` `UnitPrice * TotalSessions` `` (`DiscountAmount = 0`).
-    - Khóa đang học (`<= 30%` tiến độ, `PassedSessions > 0`): trừ thẳng tiền các buổi đã trôi qua `` `DiscountAmount = UnitPrice * PassedSessions` ``, thu đúng số buổi còn lại `` `FinalAmount = UnitPrice * RemainingSessions` ``.
-    - Khóa đã vượt `> 30%`: vẫn tính `FinalAmount = UnitPrice * RemainingSessions` và `DiscountAmount = UnitPrice * PassedSessions` để hiển thị minh bạch phần đã trừ trên UI, đồng thời giữ `IsEnrollmentClosed = true` chặn đóng tiền ghép ngang và gợi ý khóa mới.
-  - Cập nhật thông báo `Payment.ZeroAmount` trong `CreatePaymentLinkCommandHandler.cs` khớp quy tắc mới; bổ sung `StartDate`/`EndDate` tùy chọn trên [PaymentDtos.cs](./V-Eval-Practice_Service.Application/Features/Payments/DTOs/PaymentDtos.cs) (`TuitionQuoteResponseDto`) và `TuitionQuoteCalculator.cs` để hiển thị thời gian của cả khóa đã đóng cổng.
-- **Kiểm Thử ([TuitionQuoteAndFlow2Tests.cs](./V-Eval-Practice_Service.Tests/Commands/Payments/TuitionQuoteAndFlow2Tests.cs))**:
-  - Cập nhật các ca kiểm thử khóa mới `0%` nguyên giá (`400.000 ₫`), khóa đang học `20%` (`320.000 ₫`) & `30%` (`280.000 ₫` trừ `12` buổi đã qua) và snapshot `CreatePaymentLink`.
-  - `dotnet test` đạt **87/87 Passed** (`0` Failed, `0` Skipped); `dotnet build V-Eval-Practice_Service.API.csproj` đạt **0 Warning(s), 0 Error(s)**.
+- **Đồng Bộ Hàng Đợi Duyệt Lộ Trình Theo Cơ Sở ([`RoadmapApprovalWorkflow.cs`](./V-Eval-Practice_Service.Application/Features/Roadmaps/Approval/RoadmapApprovalWorkflow.cs))**:
+  - Bổ sung kiểm tra `CampusId` qua Identity gRPC (`GetStudentProfileAsync`) cho học sinh chưa xếp lớp `ClassEnrollments`, đảm bảo Quản lý cơ sở thấy đầy đủ lộ trình do Giảng viên gửi lên.
+- **Tối Ưu Performance Cảnh Báo Sớm ([`IScorePredictionRepository.cs`](./V-Eval-Practice_Service.Application/Common/Interfaces/Repositories/IScorePredictionRepository.cs), [`ScorePredictionRepository.cs`](./V-Eval-Practice_Service.Infrastructure/Persistence/Repositories/ScorePredictionRepository.cs), [`GetAlertsDashboardQueryHandler.cs`](./V-Eval-Practice_Service.Application/Features/EarlyWarnings/Queries/GetAlertsDashboard/GetAlertsDashboardQueryHandler.cs))**:
+  - Thay vòng lặp N+1 `ScorePredictions` bằng batch query `GetLatestByStudentIdsAsync`; giữ truy vấn `PracticeDbContext` chạy tuần tự an toàn theo EF Core và chạy song song Identity gRPC (`SemaphoreSlim(8)`).
+- **Hoàn Thiện Câu Hỏi & Lịch Sử Toa Bù Điểm Knapsack ([`RecalculatePredictionCommandHandler.cs`](./V-Eval-Practice_Service.Application/Features/Predictions/Commands/RecalculatePrediction/RecalculatePredictionCommandHandler.cs), [`GetPrescriptionSessionQueryHandler.cs`](./V-Eval-Practice_Service.Application/Features/Predictions/Queries/GetPrescriptionSession/GetPrescriptionSessionQueryHandler.cs), [`SubmitPrescriptionSessionCommandHandler.cs`](./V-Eval-Practice_Service.Application/Features/Predictions/Commands/SubmitPrescriptionSession/SubmitPrescriptionSessionCommandHandler.cs), [`SubmitPrescriptionSessionDtos.cs`](./V-Eval-Practice_Service.Application/Features/Predictions/DTOs/SubmitPrescriptionSessionDtos.cs), [`GetStudentDashboardQueryHandler.cs`](./V-Eval-Practice_Service.Application/Features/Analytics/Queries/GetStudentDashboard/GetStudentDashboardQueryHandler.cs))**:
+  - Ưu tiên kỹ năng có `QuestionCount >= 2` khi sinh toa bù điểm; sửa fallback `< 2` câu để các thẻ Knapsack lấy bộ câu hỏi riêng biệt; trả về `QuestionResults` kèm đáp án đúng & lời giải; lưu lịch sử `KNAPSACK_PRACTICE` vào `ExamSubmissions` (loại trừ khỏi điểm dự báo V-ACT 1200).
+- **Kiểm Thử**: `dotnet test --no-restore --verbosity minimal` đạt **87/87 Passed** (`0` Failed, `0` Skipped).

@@ -114,34 +114,66 @@ public class GetAlertsDashboardQueryHandler : IRequestHandler<GetAlertsDashboard
 
         var studentIds = filteredList.Select(a => a.StudentId).Distinct().ToList();
 
-        // 4. Lấy điểm dự báo mới nhất của từng học sinh để bổ sung ngữ cảnh cho Mentor
-        var predictionsDict = new Dictionary<Guid, Domain.Entities.ScorePrediction>();
-        foreach (var sid in studentIds)
+        // 4. Lấy điểm dự báo mới nhất của từng học sinh theo batch (tránh N+1 query; giữ fallback cho mock test cũ)
+        var predictionsDict = studentIds.Count > 0
+            ? (await _predictionRepository.GetLatestByStudentIdsAsync(studentIds, cancellationToken) ?? new Dictionary<Guid, Domain.Entities.ScorePrediction>())
+            : new Dictionary<Guid, Domain.Entities.ScorePrediction>();
+        if (predictionsDict.Count == 0 && studentIds.Count > 0)
         {
-            var p = await _predictionRepository.GetLatestByStudentIdAsync(sid, cancellationToken);
-            if (p != null)
+            foreach (var sid in studentIds)
             {
-                predictionsDict[sid] = p;
+                var p = await _predictionRepository.GetLatestByStudentIdAsync(sid, cancellationToken);
+                if (p != null) predictionsDict[sid] = p;
             }
         }
 
-        // 4b. Truy vấn họ tên & chỉ số định lượng thực tế của học sinh từ DB & Identity gRPC (Không hardcode)
-        var studentNamesDict = await _identityGrpcClient.GetStudentNamesAsync(studentIds, cancellationToken);
-        var studyHoursDict = _activityRepository != null
+        // 4b. Truy vấn chỉ số từ PracticeDbContext tuần tự (EF Core DbContext không thread-safe),
+        // còn các lời gọi Identity gRPC chạy song song để tối ưu latency.
+        var studyHoursDict = _activityRepository != null && studentIds.Count > 0
             ? await _activityRepository.GetStudyHoursBatchAsync(studentIds, days: 7, cancellationToken)
             : new Dictionary<Guid, double>();
-        var attendanceDict = _activityRepository != null
+        var attendanceDict = _activityRepository != null && studentIds.Count > 0
             ? await _activityRepository.GetAttendanceRateBatchAsync(studentIds, cancellationToken)
             : new Dictionary<Guid, double?>();
-        var flaggedDict = _examSubmissionRepository != null
+        var flaggedDict = _examSubmissionRepository != null && studentIds.Count > 0
             ? await _examSubmissionRepository.GetFlaggedCountBatchAsync(studentIds, cancellationToken)
             : new Dictionary<Guid, int>();
 
-        var committedDict = new Dictionary<Guid, double>();
-        foreach (var sid in studentIds)
+        var studentNamesTask = studentIds.Count > 0
+            ? _identityGrpcClient.GetStudentNamesAsync(studentIds, cancellationToken)
+            : Task.FromResult(new Dictionary<Guid, string>());
+
+        var committedTask = Task.Run(async () =>
         {
-            committedDict[sid] = await _identityGrpcClient.GetStudentWeeklyCommittedHoursAsync(sid, cancellationToken);
-        }
+            var dict = new Dictionary<Guid, double>();
+            if (studentIds.Count == 0) return dict;
+            using var sem = new SemaphoreSlim(8);
+            var tasks = studentIds.Select(async sid =>
+            {
+                await sem.WaitAsync(cancellationToken);
+                try
+                {
+                    var hrs = await _identityGrpcClient.GetStudentWeeklyCommittedHoursAsync(sid, cancellationToken);
+                    return (sid, hrs);
+                }
+                catch
+                {
+                    return (sid, 10.0);
+                }
+                finally
+                {
+                    sem.Release();
+                }
+            });
+            var results = await Task.WhenAll(tasks);
+            foreach (var (sid, hrs) in results) dict[sid] = hrs;
+            return dict;
+        }, cancellationToken);
+
+        await Task.WhenAll(studentNamesTask, committedTask);
+
+        var studentNamesDict = await studentNamesTask;
+        var committedDict = await committedTask;
 
         var alertItems = filteredList.Select(a =>
         {
