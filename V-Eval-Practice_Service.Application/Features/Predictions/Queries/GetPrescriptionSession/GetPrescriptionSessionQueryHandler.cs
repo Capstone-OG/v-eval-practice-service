@@ -68,28 +68,76 @@ public class GetPrescriptionSessionQueryHandler
             quiz = await _contentGrpc.GetMilestoneQuizAsync(targetItem.SkillId, null, 5, cancellationToken);
         }
 
-        if (quiz == null || quiz.Questions.Count == 0)
+        if (quiz == null || quiz.Questions.Count < 2)
         {
+            var fallbackQuiz = quiz;
             var tree = await _contentGrpc.GetSkillsTreeAsync(cancellationToken);
             var primaryNode = tree.FirstOrDefault(s => s.SkillId == targetItem.SkillId);
-            var candidateNodes = tree
-                .Where(s => s.SkillId != targetItem.SkillId &&
-                            (primaryNode != null && !string.IsNullOrWhiteSpace(primaryNode.DomainCode)
-                                ? string.Equals(s.DomainCode, primaryNode.DomainCode, StringComparison.OrdinalIgnoreCase)
-                                : s.QuestionCount > 0))
-                .OrderByDescending(s => s.QuestionCount)
-                .Take(3);
+            var itemIndex = Math.Max(0, items!.IndexOf(targetItem));
+            var siblingItemSkillIds = items
+                .Where(p => !string.Equals(p.PatternId, targetItem.PatternId, StringComparison.OrdinalIgnoreCase))
+                .Select(p => p.SkillId)
+                .ToHashSet();
 
-            foreach (var sibling in candidateNodes)
-            {
-                quiz = await _contentGrpc.GetMilestoneQuizAsync(sibling.SkillId, null, 5, cancellationToken);
-                if (quiz != null && quiz.Questions.Count > 0)
+            var titleKeywords = (targetItem.PatternName ?? string.Empty)
+                .Split(new[] { ' ', '-', '–', ',', '.', ':', '(', ')' }, StringSplitOptions.RemoveEmptyEntries)
+                .Where(w => w.Length >= 3)
+                .Select(w => w.ToLowerInvariant())
+                .ToHashSet();
+
+            var rankedCandidates = tree
+                .Where(s => s.SkillId != targetItem.SkillId && s.QuestionCount >= 2)
+                .Select(s =>
                 {
+                    int score = 0;
+                    if (primaryNode != null && !string.IsNullOrWhiteSpace(primaryNode.DomainCode) &&
+                        string.Equals(s.DomainCode, primaryNode.DomainCode, StringComparison.OrdinalIgnoreCase))
+                    {
+                        score += 100;
+                    }
+                    if (primaryNode != null && !string.IsNullOrWhiteSpace(primaryNode.ChapterName) &&
+                        string.Equals(s.ChapterName, primaryNode.ChapterName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        score += 60;
+                    }
+                    if (!siblingItemSkillIds.Contains(s.SkillId))
+                    {
+                        score += 25;
+                    }
+                    var nodeText = $"{s.Name} {s.ChapterName}".ToLowerInvariant();
+                    foreach (var kw in titleKeywords)
+                    {
+                        if (nodeText.Contains(kw)) score += 20;
+                    }
+                    return (Node: s, Score: score);
+                })
+                .OrderByDescending(x => x.Score)
+                .ThenByDescending(x => x.Node.QuestionCount)
+                .Select(x => x.Node)
+                .ToList();
+
+            // Offset theo vị trí thẻ trong toa (0, 1, 2...) để các thẻ không bị lấy trùng đúng 1 bộ câu hỏi
+            var orderedDistinct = rankedCandidates
+                .Skip(itemIndex < rankedCandidates.Count ? itemIndex : 0)
+                .Concat(rankedCandidates.Take(itemIndex < rankedCandidates.Count ? itemIndex : 0))
+                .Take(6);
+
+            foreach (var sibling in orderedDistinct)
+            {
+                var candidateQuiz = await _contentGrpc.GetMilestoneQuizAsync(sibling.SkillId, null, 5, cancellationToken);
+                if (candidateQuiz != null && candidateQuiz.Questions.Count >= 2)
+                {
+                    quiz = candidateQuiz;
                     _logger.LogInformation(
-                        "[Flow 6] Lấy câu hỏi thực từ kỹ năng cùng domain {SiblingSkillId} cho chuyên đề {PatternId}",
-                        sibling.SkillId, targetItem.PatternId);
+                        "[Flow 6] Lấy câu hỏi thực từ kỹ năng tương đồng {SiblingSkillId} ({SiblingName}) cho chuyên đề {PatternId}",
+                        sibling.SkillId, sibling.Name, targetItem.PatternId);
                     break;
                 }
+            }
+
+            if (quiz == null || quiz.Questions.Count == 0)
+            {
+                quiz = fallbackQuiz;
             }
         }
 

@@ -20,6 +20,18 @@
 
 ---
 
+## [06/12/2026] - Tối Ưu Cảnh Báo Sớm, Đồng Bộ Cơ Sở Duyệt Lộ Trình & Hoàn Thiện Luồng Knapsack ROI
+
+- **Đồng Bộ Cơ Sở Hàng Đợi Duyệt Lộ Trình ([`RoadmapApprovalWorkflow.cs`](../V-Eval-Practice_Service.Application/Features/Roadmaps/Approval/RoadmapApprovalWorkflow.cs))**:
+  - Bổ sung tra cứu song song `CampusId` qua Identity gRPC (`GetStudentProfileAsync`) cho những học sinh chưa có bản ghi `ClassEnrollments`, giúp Quản lý cơ sở không bị sót lộ trình do Giảng viên gửi lên.
+- **Tối Ưu Performance Bảng Điều Khiển Cảnh Báo Sớm ([`IScorePredictionRepository.cs`](../V-Eval-Practice_Service.Application/Common/Interfaces/Repositories/IScorePredictionRepository.cs), [`ScorePredictionRepository.cs`](../V-Eval-Practice_Service.Infrastructure/Persistence/Repositories/ScorePredictionRepository.cs), [`GetAlertsDashboardQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/EarlyWarnings/Queries/GetAlertsDashboard/GetAlertsDashboardQueryHandler.cs))**:
+  - Thêm batch query `GetLatestByStudentIdsAsync` thay thế N+1 truy vấn `ScorePredictions`; giữ các truy vấn dùng chung `PracticeDbContext` chạy tuần tự theo chuẩn EF Core và chạy song song lời gọi Identity gRPC (`SemaphoreSlim(8)`).
+- **Chuẩn Hóa Câu Hỏi & Lưu Lịch Sử Toa Bù Điểm Knapsack ([`RecalculatePredictionCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/Predictions/Commands/RecalculatePrediction/RecalculatePredictionCommandHandler.cs), [`GetPrescriptionSessionQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Predictions/Queries/GetPrescriptionSession/GetPrescriptionSessionQueryHandler.cs), [`SubmitPrescriptionSessionCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/Predictions/Commands/SubmitPrescriptionSession/SubmitPrescriptionSessionCommandHandler.cs), [`SubmitPrescriptionSessionDtos.cs`](../V-Eval-Practice_Service.Application/Features/Predictions/DTOs/SubmitPrescriptionSessionDtos.cs), [`GetStudentDashboardQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Analytics/Queries/GetStudentDashboard/GetStudentDashboardQueryHandler.cs))**:
+  - Lọc ứng viên Knapsack ưu tiên kỹ năng có `QuestionCount >= 2`; sửa fallback `< 2` câu trong `GetPrescriptionSessionQueryHandler` tránh trả trùng 1 câu từ `Content Service`; trả về `QuestionResults` (`CorrectOption`, `IsCorrect`, `Explanation`) và lưu lịch sử `KNAPSACK_PRACTICE` vào `ExamSubmissions` (tách khỏi tính điểm V-ACT 1200).
+- **Kiểm Thử**: `dotnet test --no-restore --verbosity minimal` đạt **87/87 Passed** (`0` Failed, `0` Skipped).
+
+---
+
 ## [06/12/2026] - Tái Thiết Kế Công Thức Học Phí: Bỏ Đánh Giá 85% & Video Record, Trừ Thẳng Buổi Đã Qua
 
 - **Đơn Giản Hóa Quy Tắc Tính Học Phí ([`TuitionQuoteCalculator.cs`](../V-Eval-Practice_Service.Application/Features/Payments/TuitionQuoteCalculator.cs), [`CreatePaymentLinkCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/Payments/Commands/CreatePaymentLink/CreatePaymentLinkCommandHandler.cs), [`PaymentDtos.cs`](../V-Eval-Practice_Service.Application/Features/Payments/DTOs/PaymentDtos.cs))**:

@@ -28,4 +28,14 @@ public class SubmitPrescriptionSessionResponseDto
     public double PointsRecovered { get; set; }
     public int RemainingDeficit { get; set; }
     public string Message { get; set; } = string.Empty;
+    public List<PrescriptionQuestionResultDto> QuestionResults { get; set; } = new();
+}
+
+public class PrescriptionQuestionResultDto
+{
+    public Guid QuestionId { get; set; }
+    public string SelectedOption { get; set; } = string.Empty;
+    public string CorrectOption { get; set; } = string.Empty;
+    public bool IsCorrect { get; set; }
+    public string Explanation { get; set; } = string.Empty;
 }

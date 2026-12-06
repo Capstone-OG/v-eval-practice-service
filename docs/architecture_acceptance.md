@@ -1470,4 +1470,16 @@
   - Added PostgreSQL-backed `POST /api/practice/classes/{classId}/micro-groups/move-member` (`MoveMicroGroupMemberCommandHandler` + `ClassGroupRepository.MoveMemberAsync`) so table transfers persist immediately in `ClassGroupMembers`.
   - Extended `ClassGroup` and `PracticeFlow2SchemaEnsurer` with `remedial_schedule_json`, exposed `POST /api/practice/classes/{classId}/micro-groups/{groupId}/schedule` plus teacher/student `remedial-sessions` query endpoints to sync remedial tables across sessions/browsers.
   - Aligned `FocusMastery` computation with the group's primary displayed focus topics (`Take(2)`) and exposed full `CommonWeakSkillNames`; added Heatmap class-skill fallback inside `AssignGroupWorksheetCommandHandler` when an advanced group has empty `CommonWeakSkillIds`.
-- **Verification**: Added regression tests in [`MicroGroupDomainScopingTests.cs`](../V-Eval-Practice_Service.Tests/Features/Classes/MicroGroupDomainScopingTests.cs); `dotnet test V-Eval-Practice_Service.Tests.csproj` passed **95/95** tests (`0` failed, `0` skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` succeeded with **0 warnings and 0 errors**.
+- **Verification**: Added regression tests in [`MicroGroupDomainScopingTests.cs`](../V-Eval-Practice_Service.Tests/Features/Classes/MicroGroupDomainScopingTests.cs); post-merge `dotnet test V-Eval-Practice_Service.Tests.csproj` passed **95/95** tests (`0` failed, `0` skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` succeeded with **0 errors** (1 pre-existing CS8601 warning in `GetPrescriptionSessionQueryHandler.cs`).
+
+---
+
+## [06/12/2026] - Early Warning Performance Optimization, Campus Roadmap Queue Fallback & Knapsack Prescription Persistence
+
+- **Campus-Scoped Roadmap Queue Fallback (`RoadmapApprovalWorkflow.cs`)**:
+  - Augmented `GetRoadmapReviewQueueQueryHandler` to resolve student `CampusId` via Identity gRPC (`GetStudentProfileAsync`) for students not yet assigned to a `ClassEnrollments` row, ensuring Academic Managers see all pending roadmaps belonging to their campus.
+- **Early Warning Dashboard Performance (`IScorePredictionRepository.cs`, `ScorePredictionRepository.cs`, `GetAlertsDashboardQueryHandler.cs`)**:
+  - Added batch `GetLatestByStudentIdsAsync` query to eliminate N+1 prediction reads, kept `PracticeDbContext` queries sequential for EF Core thread-safety, and parallelized Identity gRPC calls (`SemaphoreSlim(8)`).
+- **Knapsack Candidate Filtering, Distinct Session Resolution & History (`RecalculatePredictionCommandHandler.cs`, `GetPrescriptionSessionQueryHandler.cs`, `SubmitPrescriptionSessionCommandHandler.cs`, `SubmitPrescriptionSessionDtos.cs`, `GetStudentDashboardQueryHandler.cs`)**:
+  - Prioritized weak skills with `QuestionCount >= 2` in `BuildWeaknessCandidatesAsync`, updated `GetPrescriptionSessionQueryHandler` to avoid single-question cross-subject fallback loops by rotating distinct matching skills (`>= 2` questions), returned `QuestionResults` (`SelectedOption`, `CorrectOption`, `IsCorrect`, `Explanation`), and persisted `KNAPSACK_PRACTICE` submissions to `ExamSubmissions` (excluded from 1200-scale V-ACT forecast calculations).
+- **Verification**: `dotnet test --no-restore --verbosity minimal` passed **87/87** tests (`0` failed, `0` skipped).
