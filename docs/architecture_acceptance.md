@@ -1446,3 +1446,12 @@
   - Added batch `GetStudentClassContextsAsync` and extracted `AiTutorWorkflowService.GetEnrichedInteractionsAsync` to resolve `StudentName` via Identity gRPC and `ClassId`/`ClassName`/`CampusId` via PostgreSQL `ClassEnrollments` (preferring the caller teacher's assigned class when scoped to a teacher).
   - Exposed `POST /api/practice/ai-tutor/interactions/{interactionId:guid}/teacher-handle` (`403` for student/parent callers), `manager-review` (`APPROVED`/`REJECTED` validation + `HasElevatedRole` guard), and `resolve` (`HasElevatedRole` guard).
 - **Verification**: Added [`AiTutorWorkflowTests.cs`](../V-Eval-Practice_Service.Tests/Features/AiTutor/AiTutorWorkflowTests.cs); `dotnet test V-Eval-Practice_Service.Tests.csproj` passed **87/87** tests (`0` failed, `0` skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` succeeded with **0 warnings and 0 errors**.
+
+---
+
+## [06/12/2026] - Simplified Tuition Quote Pricing: Elapsed-Session Deduction Only (`TuitionQuoteCalculator`)
+
+- **Removal of Mastery Exemption (`85%`) & Recorded Video (`20%`) Surcharges (`TuitionQuoteCalculator.cs`, `CreatePaymentLinkCommandHandler.cs`)**:
+  - Eliminated `ExemptSessions` calculation on `RemainingSessions` and `MakeupSessions` recorded video charges on `PassedSessions`, returning `ExemptSessions = 0`, `MakeupSessions = 0`, `MakeupUnitPrice = 0`, and empty `ExemptSkills`/`MakeupSkills` arrays while keeping existing database columns backwards-compatible.
+  - Enforced elapsed-session-only pricing: fresh cohorts (`0%`, `PassedSessions = 0`) bill full `` `UnitPrice * TotalSessions` `` (`DiscountAmount = 0`), active mid-cohorts (`<= 30%`) deduct elapsed sessions `` `UnitPrice * PassedSessions` `` and charge `` `UnitPrice * RemainingSessions` ``, and closed cohorts (`> 30%`) remain blocked with new-cohort redirection and K-Means class placement preserved.
+- **Verification**: Updated [`TuitionQuoteAndFlow2Tests.cs`](../V-Eval-Practice_Service.Tests/Commands/Payments/TuitionQuoteAndFlow2Tests.cs); `dotnet test V-Eval-Practice_Service.Tests.csproj` passed **87/87** tests (`0` failed, `0` skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` succeeded with **0 warnings and 0 errors**.
