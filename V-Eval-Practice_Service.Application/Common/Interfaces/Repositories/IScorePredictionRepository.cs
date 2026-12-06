@@ -12,6 +12,7 @@ namespace V_Eval_Practice_Service.Application.Common.Interfaces.Repositories;
 public interface IScorePredictionRepository
 {
     Task<ScorePrediction?> GetLatestByStudentIdAsync(Guid studentId, CancellationToken ct = default);
+    Task<Dictionary<Guid, ScorePrediction>> GetLatestByStudentIdsAsync(IEnumerable<Guid> studentIds, CancellationToken ct = default);
     Task<ScorePrediction?> GetByIdAsync(Guid predictionId, CancellationToken ct = default);
     Task<List<ScorePrediction>> GetHistoryByStudentIdAsync(Guid studentId, int count = 5, CancellationToken ct = default);
     Task AddAsync(ScorePrediction prediction, CancellationToken ct = default);

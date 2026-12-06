@@ -188,7 +188,9 @@ public class RecalculatePredictionCommandHandler
         ScorePrediction? previousPrediction)
     {
         var completed = submissions
-            .Where(s => s.TotalQuestions > 0 && (s.TotalScore > 0 || s.TotalCorrect > 0 ||
+            .Where(s => s.TotalQuestions >= 10 &&
+                        !string.Equals(s.ExamType, "KNAPSACK_PRACTICE", StringComparison.OrdinalIgnoreCase) &&
+                        (s.TotalScore > 0 || s.TotalCorrect > 0 ||
                         s.Status.Contains("COMPLETED", StringComparison.OrdinalIgnoreCase) ||
                         s.Status.Contains("GRADED", StringComparison.OrdinalIgnoreCase)))
             .OrderByDescending(s => s.CompletedAt != default ? s.CompletedAt : s.StartedAt)
@@ -360,7 +362,27 @@ public class RecalculatePredictionCommandHandler
             };
         }
 
-        return candidates.Values.ToList();
+        var allCandidates = candidates.Values.ToList();
+        if (skillLookup.Count > 0)
+        {
+            var withEnoughQuestions = allCandidates
+                .Where(c => skillLookup.TryGetValue(c.SkillId, out var sn) && sn.QuestionCount >= 2)
+                .ToList();
+            if (withEnoughQuestions.Count >= 3)
+            {
+                return withEnoughQuestions;
+            }
+
+            var withAnyQuestions = allCandidates
+                .Where(c => skillLookup.TryGetValue(c.SkillId, out var sn) && sn.QuestionCount >= 1)
+                .ToList();
+            if (withAnyQuestions.Count > 0)
+            {
+                return withAnyQuestions;
+            }
+        }
+
+        return allCandidates;
     }
 
     /// <summary>

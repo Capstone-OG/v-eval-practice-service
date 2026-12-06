@@ -1455,3 +1455,16 @@
   - Eliminated `ExemptSessions` calculation on `RemainingSessions` and `MakeupSessions` recorded video charges on `PassedSessions`, returning `ExemptSessions = 0`, `MakeupSessions = 0`, `MakeupUnitPrice = 0`, and empty `ExemptSkills`/`MakeupSkills` arrays while keeping existing database columns backwards-compatible.
   - Enforced elapsed-session-only pricing: fresh cohorts (`0%`, `PassedSessions = 0`) bill full `` `UnitPrice * TotalSessions` `` (`DiscountAmount = 0`), active mid-cohorts (`<= 30%`) deduct elapsed sessions `` `UnitPrice * PassedSessions` `` and charge `` `UnitPrice * RemainingSessions` ``, and closed cohorts (`> 30%`) remain blocked with new-cohort redirection and K-Means class placement preserved.
 - **Verification**: Updated [`TuitionQuoteAndFlow2Tests.cs`](../V-Eval-Practice_Service.Tests/Commands/Payments/TuitionQuoteAndFlow2Tests.cs); `dotnet test V-Eval-Practice_Service.Tests.csproj` passed **87/87** tests (`0` failed, `0` skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` succeeded with **0 warnings and 0 errors**.
+
+
+---
+
+## [06/12/2026] - Early Warning Performance Optimization, Campus Roadmap Queue Fallback & Knapsack Prescription Persistence
+
+- **Campus-Scoped Roadmap Queue Fallback (`RoadmapApprovalWorkflow.cs`)**:
+  - Augmented `GetRoadmapReviewQueueQueryHandler` to resolve student `CampusId` via Identity gRPC (`GetStudentProfileAsync`) for students not yet assigned to a `ClassEnrollments` row, ensuring Academic Managers see all pending roadmaps belonging to their campus.
+- **Early Warning Dashboard Performance (`IScorePredictionRepository.cs`, `ScorePredictionRepository.cs`, `GetAlertsDashboardQueryHandler.cs`)**:
+  - Added batch `GetLatestByStudentIdsAsync` query to eliminate N+1 prediction reads, kept `PracticeDbContext` queries sequential for EF Core thread-safety, and parallelized Identity gRPC calls (`SemaphoreSlim(8)`).
+- **Knapsack Candidate Filtering, Distinct Session Resolution & History (`RecalculatePredictionCommandHandler.cs`, `GetPrescriptionSessionQueryHandler.cs`, `SubmitPrescriptionSessionCommandHandler.cs`, `SubmitPrescriptionSessionDtos.cs`, `GetStudentDashboardQueryHandler.cs`)**:
+  - Prioritized weak skills with `QuestionCount >= 2` in `BuildWeaknessCandidatesAsync`, updated `GetPrescriptionSessionQueryHandler` to avoid single-question cross-subject fallback loops by rotating distinct matching skills (`>= 2` questions), returned `QuestionResults` (`SelectedOption`, `CorrectOption`, `IsCorrect`, `Explanation`), and persisted `KNAPSACK_PRACTICE` submissions to `ExamSubmissions` (excluded from 1200-scale V-ACT forecast calculations).
+- **Verification**: `dotnet test --no-restore --verbosity minimal` passed **87/87** tests (`0` failed, `0` skipped).
