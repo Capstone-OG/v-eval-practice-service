@@ -23,6 +23,7 @@ public class AutoPartitionMicroGroupsCommandHandler : IRequestHandler<AutoPartit
     private readonly IContentGrpcClient _contentGrpcClient;
     private readonly IIdentityGrpcClient _identityGrpcClient;
     private readonly IClassMicroClusterer _microClusterer;
+    private readonly IClassHeatmapRepository? _classHeatmapRepository;
     private readonly ILogger<AutoPartitionMicroGroupsCommandHandler> _logger;
 
     public AutoPartitionMicroGroupsCommandHandler(
@@ -32,7 +33,8 @@ public class AutoPartitionMicroGroupsCommandHandler : IRequestHandler<AutoPartit
         IContentGrpcClient contentGrpcClient,
         IIdentityGrpcClient identityGrpcClient,
         IClassMicroClusterer microClusterer,
-        ILogger<AutoPartitionMicroGroupsCommandHandler> logger)
+        ILogger<AutoPartitionMicroGroupsCommandHandler> logger,
+        IClassHeatmapRepository? classHeatmapRepository = null)
     {
         _classEnrollmentRepository = classEnrollmentRepository;
         _classGroupRepository = classGroupRepository;
@@ -41,6 +43,7 @@ public class AutoPartitionMicroGroupsCommandHandler : IRequestHandler<AutoPartit
         _identityGrpcClient = identityGrpcClient;
         _microClusterer = microClusterer;
         _logger = logger;
+        _classHeatmapRepository = classHeatmapRepository;
     }
 
     public async Task<Result<AutoPartitionMicroGroupsResponseDto>> Handle(
@@ -115,11 +118,17 @@ public class AutoPartitionMicroGroupsCommandHandler : IRequestHandler<AutoPartit
             skillDomainMap
         );
 
-        // 4. Nạp hồ sơ năng lực P(L0) của các học sinh trong lớp & lọc CHẶT theo đúng môn/miền của lớp
-        var profiles = await _learningProfileRepository.GetByStudentIdsAsync(studentIds, cancellationToken);
-        var profilesByStudent = profiles.GroupBy(p => p.StudentId).ToDictionary(g => g.Key, g => g.ToList());
+        // 4. Nạp ma trận điểm P(Lt) thực tế theo đúng tập chuyên đề trên Heatmap của lớp (fallback LearningProfiles nếu lớp mới chưa có Heatmap)
+        var (profilesByStudent, allowedClassSkillIds) = await MicroGroupDomainHelper.LoadScopedClassSkillProfilesAsync(
+            request.ClassId,
+            studentIds,
+            effectiveDomainCode,
+            skillDomainMap,
+            _learningProfileRepository,
+            _classHeatmapRepository,
+            cancellationToken);
 
-        // 5. Chuẩn bị hồ sơ kỹ năng cho thuật toán phân nhóm vi mô (chỉ tính trên đúng môn/miền phụ trách)
+        // 5. Chuẩn bị hồ sơ kỹ năng cho thuật toán phân nhóm vi mô (đồng bộ 100% nguồn dữ liệu với Heatmap)
         var studentProfileItems = new List<StudentSkillProfileItem>();
         int targetSlot = MicroGroupDomainHelper.GetDomainSlotIndex(effectiveDomainCode);
 
@@ -127,15 +136,9 @@ public class AutoPartitionMicroGroupsCommandHandler : IRequestHandler<AutoPartit
         {
             var item = new StudentSkillProfileItem { StudentId = sId };
 
-            var rawProfiles = profilesByStudent.TryGetValue(sId, out var sProfs)
+            var scopedProfiles = profilesByStudent.TryGetValue(sId, out var sProfs)
                 ? sProfs
                 : new List<LearningProfile>();
-
-            var scopedProfiles = MicroGroupDomainHelper.FilterProfilesByDomain(
-                rawProfiles,
-                effectiveDomainCode,
-                skillDomainMap
-            );
 
             if (scopedProfiles.Count > 0)
             {
@@ -232,14 +235,15 @@ public class AutoPartitionMicroGroupsCommandHandler : IRequestHandler<AutoPartit
         _logger.LogInformation("Đã phân chia thành công {GroupCount} nhóm vi mô cho lớp '{ClassName}' ({TotalStudents} học sinh)",
             newClassGroups.Count, targetClass.Name, studentIds.Count);
 
-        // 8. Đóng gói DTO phản hồi với họ tên học sinh thật, tên kỹ năng & mastery đúng trong môn phụ trách
+        // 8. Đóng gói DTO phản hồi với họ tên học sinh thật, tên kỹ năng & mastery đúng theo Heatmap của lớp
         var groupDtos = MicroGroupDomainHelper.BuildGroupDtos(
             newClassGroups,
             studentNames,
             profilesByStudent,
             skillNameMap,
             skillDomainMap,
-            effectiveDomainCode
+            effectiveDomainCode,
+            allowedClassSkillIds
         );
 
         var response = new AutoPartitionMicroGroupsResponseDto(

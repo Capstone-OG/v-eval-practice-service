@@ -17,16 +17,19 @@ public class AssignGroupWorksheetCommandHandler : IRequestHandler<AssignGroupWor
 {
     private readonly IClassGroupRepository _classGroupRepository;
     private readonly IContentHttpClient _contentHttpClient;
+    private readonly IClassHeatmapRepository? _classHeatmapRepository;
     private readonly ILogger<AssignGroupWorksheetCommandHandler> _logger;
 
     public AssignGroupWorksheetCommandHandler(
         IClassGroupRepository classGroupRepository,
         IContentHttpClient contentHttpClient,
-        ILogger<AssignGroupWorksheetCommandHandler> logger)
+        ILogger<AssignGroupWorksheetCommandHandler> logger,
+        IClassHeatmapRepository? classHeatmapRepository = null)
     {
         _classGroupRepository = classGroupRepository;
         _contentHttpClient = contentHttpClient;
         _logger = logger;
+        _classHeatmapRepository = classHeatmapRepository;
     }
 
     public async Task<Result<AssignWorksheetResponseDto>> Handle(
@@ -54,11 +57,30 @@ public class AssignGroupWorksheetCommandHandler : IRequestHandler<AssignGroupWor
                 .Where(g => g != Guid.Empty)
                 .ToList();
 
+            // Với bàn khá/giỏi không có chuyên đề yếu < 50% (ví dụ Nhóm 03 nâng cao), lấy chuyên đề thực tế của lớp từ Heatmap để sinh đề theo Bloom tương ứng
+            if (skillGuids.Count == 0 && _classHeatmapRepository != null)
+            {
+                var summaries = await _classHeatmapRepository.GetSummariesByClassIdAsync(request.ClassId, cancellationToken);
+                var cls = await _classHeatmapRepository.GetClassByIdAsync(request.ClassId, cancellationToken);
+                string? classDomain = MicroGroupDomainHelper.NormalizeDomainCode(cls?.DomainCode)
+                    ?? MicroGroupDomainHelper.NormalizeDomainCode(cls?.Name);
+
+                skillGuids = summaries
+                    .Where(s => string.IsNullOrEmpty(classDomain)
+                        || string.IsNullOrEmpty(s.DomainCode)
+                        || string.Equals(MicroGroupDomainHelper.NormalizeDomainCode(s.DomainCode) ?? s.DomainCode, classDomain, StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(s => s.AveragePlt)
+                    .Take(5)
+                    .Select(s => s.SkillId)
+                    .Where(id => id != Guid.Empty)
+                    .ToList();
+            }
+
             if (skillGuids.Count == 0)
             {
                 return Result<AssignWorksheetResponseDto>.Failure(
                     Error.Validation("ClassGroup.NoWeakSkills", 
-                        $"Nhóm '{group.GroupName}' chưa có thông tin vùng trũng kiến thức (CommonWeakSkillIds). Vui lòng cung cấp WorksheetId thủ công hoặc chạy phân vùng nhóm lại."));
+                        $"Nhóm '{group.GroupName}' chưa có thông tin chuyên đề kỹ năng trên lớp. Vui lòng chạy Cập nhật dữ liệu Heatmap hoặc cung cấp WorksheetId thủ công."));
             }
 
             string quizTitle = !string.IsNullOrWhiteSpace(request.WorksheetTitle)

@@ -1,5 +1,25 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - PRACTICE SERVICE
 
+## [06/12/2026] - Đồng Bộ Thuật Toán Gom Nhóm Vi Mô Với Dữ Liệu Heatmap Thực Tế & Balanced K-Means
+
+- **Khử Lệch Dữ Liệu Ngoài Lớp ([`MicroGroupDomainHelper.cs`](../V-Eval-Practice_Service.Application/Common/Graph/MicroGroupDomainHelper.cs), [`AutoPartitionMicroGroupsCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/Classes/Commands/AutoPartitionMicroGroups/AutoPartitionMicroGroupsCommandHandler.cs), [`GetClassMicroGroupsQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Classes/Queries/GetClassMicroGroups/GetClassMicroGroupsQueryHandler.cs))**:
+  - Bổ sung `LoadScopedClassSkillProfilesAsync` đọc điểm trực tiếp từ `ClassSkillHeatmaps` + `LearningProfiles` lọc chặt theo tập `ClassHeatmapSummaries` của lớp, giúp `%` thành viên và danh sách kỹ năng yếu khớp 100% với bảng Heatmap (fallback về `LearningProfiles` miền khi lớp mới chưa có Heatmap).
+- **Balanced K-Means & Chuẩn Hóa Trọng Tâm `< 50%` ([`ClassMicroClusterer.cs`](../V-Eval-Practice_Service.Application/Common/Graph/ClassMicroClusterer.cs))**:
+  - Bỏ điền giả `0.50` và `Random(42)`, dùng Balanced K-Means 2 tầng ưu tiên tổng độ hổng `< 50%` (`ResolveWeakDeficit`) và kỹ năng thấp nhất (`ResolveStudentMinSkill`) kết hợp thành phần thiếu hụt từng kỹ năng trong hoán đổi cặp giảm SSE (giữ nguyên quota `3–5` em/bàn), đảm bảo các học sinh có chỉ số kỹ năng thấp nhất (như `32%` dù TB môn `64%`) không bị học sinh thiếu dữ liệu `50%` chiếm chỗ ở `Nhóm 01`; gắn trọng tâm ưu tiên kỹ năng `< 50%`.
+- **Đồng Bộ Điểm Trọng Tâm Bàn Học & Thứ Tự Thành Viên ([`MicroGroupDomainHelper.cs`](../V-Eval-Practice_Service.Application/Common/Graph/MicroGroupDomainHelper.cs), [`ClassMicroGroupDtos.cs`](../V-Eval-Practice_Service.Application/Features/Classes/DTOs/ClassMicroGroupDtos.cs))**:
+  - Bổ sung `FocusMastery` trên `ClassGroupMemberDto` tính theo đúng chuyên đề yếu trọng tâm của nhóm (`CommonWeakSkillIds`) trong khi giữ `Mastery` là điểm trung bình chung đã lọc theo lớp, và sắp xếp `Members` yếu -> khá (`FocusMastery ?? Mastery`) để DB/API trả về nhất quán.
+- **Kiểm Soát Độ Phủ Dữ Liệu Trên Heatmap & Chia Nhóm Tránh Nhiễu Kĩ Năng Lẻ ([`GetClassHeatmapQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Classes/Queries/GetClassHeatmap/GetClassHeatmapQueryHandler.cs), [`ClassHeatmapAggregatorService.cs`](../V-Eval-Practice_Service.Infrastructure/Services/ClassHeatmapAggregatorService.cs), [`ClassMicroClusterer.cs`](../V-Eval-Practice_Service.Application/Common/Graph/ClassMicroClusterer.cs))**:
+  - Ngăn chuyên đề mới chỉ có 1–2 em chạm tới (`< max(2, 25% sĩ số)`) gắn cờ đỏ cấp lớp `CRITICAL_RED` hay lấn át `PedagogicalAlerts` (tránh tình trạng lớp Toán có 89 cột lẻ `0%` đẩy các chuyên đề thực học của lớp xuống khỏi Top 8); nâng key cache sang `heatmap:v3:`.
+  - Bổ sung ngưỡng `sharedSkillThreshold` trong `ClassMicroClusterer` để ưu tiên độ hổng `< 50%` trên chuyên đề chung của lớp trước kỹ năng lẻ chỉ 1 học sinh từng làm khi xếp nhóm và đặt tên `FocusArea`.
+- **Lưu Thật Đổi Bàn, Lịch Phụ Đạo PostgreSQL, Giao Phiếu Bàn Nâng Cao & Khớp `%` Trọng Tâm (`MoveMicroGroupMember`, `ScheduleMicroGroupRemedial`, `AssignGroupWorksheet`)**:
+  - Thêm API `POST /micro-groups/move-member` (`MoveMicroGroupMemberCommandHandler`) cập nhật trực tiếp `ClassGroupMembers` trong PostgreSQL và trả lại DTO mới nhất.
+  - Bổ sung cột `remedial_schedule_json` (`ClassGroup`, `PracticeFlow2SchemaEnsurer`), API `POST /micro-groups/{groupId}/schedule`, `GET /teacher/remedial-sessions` & `GET /student/{studentId}/remedial-sessions` để lưu và đồng bộ lịch phụ đạo 2 chiều qua DB.
+  - Khớp `FocusMastery` trên đúng top 2 chuyên đề chính hiển thị của bàn (`primaryFocusSkillSet`) và trả đủ toàn bộ `CommonWeakSkillNames`; hỗ trợ bàn nâng cao (`CommonWeakSkillIds = []`) tự lấy top kỹ năng của lớp từ Heatmap để sinh phiếu bài tập theo mức Bloom yêu cầu.
+- **Kiểm Thử ([`MicroGroupDomainScopingTests.cs`](../V-Eval-Practice_Service.Tests/Features/Classes/MicroGroupDomainScopingTests.cs))**:
+  - Bổ sung 3 test mới (`BuildGroupDtos_AlignsFocusMasteryWithTopDisplayedFocusSkillsNotHiddenColumns`, `AssignGroupWorksheet_WithAdvancedGroupNoWeakSkills_UsesClassHeatmapSkillsAndBloomRange`, `MoveMember_And_ScheduleRemedial_PersistAndReturnExpectedDtos`); `dotnet test` đạt **95/95 Passed** (`0` Failed, `0` Skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` đạt **0 Warning(s), 0 Error(s)**.
+
+---
+
 ## [06/12/2026] - Tối Ưu Cảnh Báo Sớm, Đồng Bộ Cơ Sở Duyệt Lộ Trình & Hoàn Thiện Luồng Knapsack ROI
 
 - **Đồng Bộ Cơ Sở Hàng Đợi Duyệt Lộ Trình ([`RoadmapApprovalWorkflow.cs`](../V-Eval-Practice_Service.Application/Features/Roadmaps/Approval/RoadmapApprovalWorkflow.cs))**:
