@@ -79,6 +79,36 @@ public record ResolveInteractionRequestPayload(
     [property: JsonPropertyName("reviewer_name")] string? ReviewerName = null
 );
 
+public record OverrideExemplarRequestPayload(
+    [property: JsonPropertyName("golden_solution")] string GoldenSolution,
+    [property: JsonPropertyName("question_latex")] string? QuestionLatex = null,
+    [property: JsonPropertyName("correct_option")] string? CorrectOption = null,
+    [property: JsonPropertyName("explanation_steps")] List<string>? ExplanationSteps = null,
+    [property: JsonPropertyName("archetype_pattern_id")] Guid? ArchetypePatternId = null
+);
+
+public record OverrideExemplarResponseDto(
+    [property: JsonPropertyName("exemplar_id")] string ExemplarId,
+    [property: JsonPropertyName("archetype_pattern_id")] string ArchetypePatternId,
+    [property: JsonPropertyName("message")] string Message
+);
+
+public record AddNewTrapRequestPayload(
+    [property: JsonPropertyName("trap_name")] string TrapName,
+    [property: JsonPropertyName("misconception_explanation")] string MisconceptionExplanation,
+    [property: JsonPropertyName("socratic_hint")] string SocraticHint,
+    [property: JsonPropertyName("wrong_option")] string? WrongOption = null,
+    [property: JsonPropertyName("trap_code")] string? TrapCode = null,
+    [property: JsonPropertyName("archetype_pattern_id")] Guid? ArchetypePatternId = null
+);
+
+public record AddNewTrapResponseDto(
+    [property: JsonPropertyName("trap_id")] string TrapId,
+    [property: JsonPropertyName("trap_code")] string TrapCode,
+    [property: JsonPropertyName("archetype_pattern_id")] string ArchetypePatternId,
+    [property: JsonPropertyName("message")] string Message
+);
+
 public record InteractionWorkflowResponseDto(
     [property: JsonPropertyName("id")] string Id,
     [property: JsonPropertyName("workflow_status")] string WorkflowStatus,
@@ -181,4 +211,16 @@ public interface IAiTutorClient
         ResolveInteractionRequestPayload payload,
         CancellationToken cancellationToken = default)
         => Task.FromResult<InteractionWorkflowResponseDto?>(null);
+
+    Task<OverrideExemplarResponseDto?> OverrideExemplarAsync(
+        Guid interactionId,
+        OverrideExemplarRequestPayload payload,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<OverrideExemplarResponseDto?>(null);
+
+    Task<AddNewTrapResponseDto?> AddNewTrapAsync(
+        Guid interactionId,
+        AddNewTrapRequestPayload payload,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<AddNewTrapResponseDto?>(null);
 }

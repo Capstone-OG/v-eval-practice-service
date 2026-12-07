@@ -1483,3 +1483,14 @@
 - **Knapsack Candidate Filtering, Distinct Session Resolution & History (`RecalculatePredictionCommandHandler.cs`, `GetPrescriptionSessionQueryHandler.cs`, `SubmitPrescriptionSessionCommandHandler.cs`, `SubmitPrescriptionSessionDtos.cs`, `GetStudentDashboardQueryHandler.cs`)**:
   - Prioritized weak skills with `QuestionCount >= 2` in `BuildWeaknessCandidatesAsync`, updated `GetPrescriptionSessionQueryHandler` to avoid single-question cross-subject fallback loops by rotating distinct matching skills (`>= 2` questions), returned `QuestionResults` (`SelectedOption`, `CorrectOption`, `IsCorrect`, `Explanation`), and persisted `KNAPSACK_PRACTICE` submissions to `ExamSubmissions` (excluded from 1200-scale V-ACT forecast calculations).
 - **Verification**: `dotnet test --no-restore --verbosity minimal` passed **87/87** tests (`0` failed, `0` skipped).
+
+---
+
+## [07/12/2026] - AI Tutor Interaction Privacy & Knowledge Graph RBAC Enforcement (`LOG-03`)
+
+- **Backend Teacher Scoping & Privacy Gate (`AiTutorController.cs`, `AiTutorWorkflowService.cs`)**:
+  - Blocked `IsStudentOnly` and `IsParent` callers with `403 Forbidden` on `GET /api/practice/ai-tutor/interactions`.
+  - Enforced `effectiveReportedOnly = isTeacherOnly || reportedOnly` and restricted teacher responses server-side to reported/handled interactions belonging strictly to students enrolled in that teacher's own classes, closing unreported chat exposure at the API layer.
+- **RBAC Proxies for Exemplar Override & Novel Trap Mutations (`IAiTutorClient.cs`, `AiTutorClient.cs`, `AiTutorWorkflowService.cs`, `AiTutorController.cs`)**:
+  - Added `POST /api/practice/ai-tutor/interactions/{interactionId:guid}/override-exemplar` and `POST .../add-trap` guarded by `caller.HasElevatedRole` (`403 Forbidden` otherwise) and input validation (`SubmitOverrideExemplarAsync`, `SubmitAddNewTrapAsync`) so Knowledge Graph writes route through authenticated Practice Service RBAC.
+- **Verification (`AiTutorWorkflowTests.cs`)**: `dotnet test --nologo` passed **97/97** tests (`0` failed, `0` skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` succeeded with **0 errors** (1 pre-existing CS8601 warning in `GetPrescriptionSessionQueryHandler.cs`).

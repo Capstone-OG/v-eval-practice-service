@@ -1,5 +1,17 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - PRACTICE SERVICE
 
+## [07/12/2026] - Chặn Lộ Chat Riêng Tư Cho Giáo Viên & Bổ Sung RBAC Proxy Knowledge Graph (`LOG-03`)
+
+- **Bảo Vệ Dữ Liệu Tương Tác Gia Sư AI ([`AiTutorController.cs`](../V-Eval-Practice_Service.API/Controllers/AiTutorController.cs), [`AiTutorWorkflowService.cs`](../V-Eval-Practice_Service.Application/Features/AiTutor/AiTutorWorkflowService.cs))**:
+  - Chặn role `Student` / `Parent` (`403 Forbidden`) ở `GET /api/practice/ai-tutor/interactions`.
+  - Khi caller là `Teacher` (`IsTeacherOnly`), tự động ép `effectiveReportedOnly = true` (kể cả khi client gửi `reportedOnly=false`), đồng thời lọc chặt ở BE chỉ giữ các ca đã bị báo cáo/xử lý thuộc đúng danh sách học sinh trong lớp của giáo viên đó (`ClassEnrollments`).
+- **RBAC Proxy Cho `override-exemplar` & `add-trap` ([`IAiTutorClient.cs`](../V-Eval-Practice_Service.Application/Common/Interfaces/IAiTutorClient.cs), [`AiTutorClient.cs`](../V-Eval-Practice_Service.Infrastructure/HttpClients/AiTutorClient.cs), [`AiTutorController.cs`](../V-Eval-Practice_Service.API/Controllers/AiTutorController.cs))**:
+  - Bổ sung `POST /api/practice/ai-tutor/interactions/{interactionId:guid}/override-exemplar` và `POST .../add-trap` kiểm tra bắt buộc `caller.HasElevatedRole` (`403` cho giáo viên/học sinh/phụ huynh) và validate payload đầu vào trước khi chuyển tiếp sang AI Engine.
+- **Kiểm Thử ([`AiTutorWorkflowTests.cs`](../V-Eval-Practice_Service.Tests/Features/AiTutor/AiTutorWorkflowTests.cs))**:
+  - Bổ sung 2 test mới (`GetEnrichedInteractions_WhenTeacherOnly_ShouldForceReportedOnlyAndFilterOutUnreportedOrOtherClassStudents`, `SubmitOverrideExemplarAndAddNewTrap_ShouldValidateAndForwardPayloads`); `dotnet test --nologo` đạt **97/97 Passed** (`0` Failed, `0` Skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` đạt **0 Error(s)** (1 warning `CS8601` có sẵn).
+
+---
+
 ## [06/12/2026] - Đồng Bộ Thuật Toán Gom Nhóm Vi Mô Với Dữ Liệu Heatmap Thực Tế & Balanced K-Means
 
 - **Khử Lệch Dữ Liệu Ngoài Lớp ([`MicroGroupDomainHelper.cs`](../V-Eval-Practice_Service.Application/Common/Graph/MicroGroupDomainHelper.cs), [`AutoPartitionMicroGroupsCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/Classes/Commands/AutoPartitionMicroGroups/AutoPartitionMicroGroupsCommandHandler.cs), [`GetClassMicroGroupsQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Classes/Queries/GetClassMicroGroups/GetClassMicroGroupsQueryHandler.cs))**:
