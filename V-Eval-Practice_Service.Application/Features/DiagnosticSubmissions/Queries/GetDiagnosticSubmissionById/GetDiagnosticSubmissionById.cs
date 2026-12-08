@@ -282,6 +282,10 @@ public class GetDiagnosticSubmissionByIdHandler
                 DomainName = !string.IsNullOrWhiteSpace(sb.DomainName) ? sb.DomainName : GetDefaultDomainName(domCode),
                 ThetaSkill = thetaSkill,
                 PL0 = pl0,
+                AccuracyPercentage = sb.AccuracyPercentage,
+                TotalQuestions = sb.TotalQuestions,
+                CorrectCount = sb.CorrectCount,
+                SubjectName = sb.SubjectName,
                 Source = "measured"
             };
         }).ToList();

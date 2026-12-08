@@ -1,11 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.Extensions.Logging;
+using V_Eval_Practice_Service.Application.Common.Graph;
 using V_Eval_Practice_Service.Application.Common.Interfaces;
 using V_Eval_Practice_Service.Application.Common.Interfaces.Repositories;
 using V_Eval_Practice_Service.Application.Common.Models;
@@ -49,37 +49,10 @@ public class AssignGroupWorksheetCommandHandler : IRequestHandler<AssignGroupWor
             _logger.LogInformation("WorksheetId không được cung cấp. Kích hoạt luồng tự động đóng gói đề thích ứng cho nhóm {GroupName} ({GroupId})",
                 group.GroupName, group.GroupId);
 
-            var skillGuids = new List<Guid>();
-            if (!string.IsNullOrWhiteSpace(group.CommonWeakSkillIds))
-            {
-                try
-                {
-                    var trimmed = group.CommonWeakSkillIds.Trim();
-                    if (trimmed.StartsWith("["))
-                    {
-                        var idStrings = JsonSerializer.Deserialize<List<string>>(trimmed);
-                        if (idStrings != null)
-                        {
-                            foreach (var s in idStrings)
-                            {
-                                if (Guid.TryParse(s, out var g)) skillGuids.Add(g);
-                            }
-                        }
-                    }
-                    else
-                    {
-                        foreach (var part in trimmed.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
-                        {
-                            if (Guid.TryParse(part.Trim(), out var g)) skillGuids.Add(g);
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Lỗi phân tích CommonWeakSkillIds của nhóm {GroupId}: {Raw}", 
-                        group.GroupId, group.CommonWeakSkillIds);
-                }
-            }
+            var skillGuids = MicroGroupDomainHelper.ParseWeakSkillIds(group.CommonWeakSkillIds)
+                .Select(s => Guid.TryParse(s, out var g) ? g : Guid.Empty)
+                .Where(g => g != Guid.Empty)
+                .ToList();
 
             if (skillGuids.Count == 0)
             {
@@ -94,12 +67,15 @@ public class AssignGroupWorksheetCommandHandler : IRequestHandler<AssignGroupWor
                     ? group.RecommendedWorksheetTitle
                     : $"Phiếu ôn tập củng cố - {group.GroupName}");
 
+            int minBloom = Math.Clamp(request.MinBloomLevel, 1, 5);
+            int maxBloom = Math.Clamp(request.MaxBloomLevel, minBloom, 5);
+
             var quizRequest = new CreateAdaptiveQuizRequest(
                 Title: quizTitle,
                 SkillIds: skillGuids,
                 QuestionCount: request.QuestionCount > 0 ? request.QuestionCount : 5,
-                MinBloomLevel: 1,
-                MaxBloomLevel: 3
+                MinBloomLevel: minBloom,
+                MaxBloomLevel: maxBloom
             );
 
             var quizResponse = await _contentHttpClient.CreateAdaptiveQuizAsync(quizRequest, cancellationToken);

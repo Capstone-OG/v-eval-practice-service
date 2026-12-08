@@ -52,7 +52,12 @@ public record CourseSummaryDto(
     int MaxClassSize,
     bool IsActive,
     int TotalClassesCount,
-    DateTime CreatedAt
+    DateTime CreatedAt,
+    int TotalSessions = 40,
+    decimal PricePerSession = 10000m,
+    decimal MaxEnrollmentProgressPct = 30.00m,
+    decimal ExemptMasteryThreshold = 0.85m,
+    decimal? ProgressOverridePct = null
 );
 
 public record CreateCourseRequestDto(
@@ -61,10 +66,15 @@ public record CreateCourseRequestDto(
     string Name,
     string PlanType = "STANDARD",
     int DurationWeeks = 12,
-    decimal TuitionFee = 4500000m,
+    decimal TuitionFee = 400000m,
     string RetakePolicy = "FREE_1X",
     decimal RetakeFee = 0m,
-    int MaxClassSize = 20
+    int MaxClassSize = 20,
+    int TotalSessions = 40,
+    decimal? PricePerSession = null,
+    decimal MaxEnrollmentProgressPct = 30.00m,
+    decimal ExemptMasteryThreshold = 0.85m,
+    decimal? ProgressOverridePct = null
 );
 
 public record UpdateCourseRequestDto(
@@ -74,7 +84,13 @@ public record UpdateCourseRequestDto(
     int? DurationWeeks = null,
     decimal? TuitionFee = null,
     int? MaxClassSize = null,
-    bool? IsActive = null
+    bool? IsActive = null,
+    int? TotalSessions = null,
+    decimal? PricePerSession = null,
+    decimal? MaxEnrollmentProgressPct = null,
+    decimal? ExemptMasteryThreshold = null,
+    decimal? ProgressOverridePct = null,
+    bool ClearProgressOverride = false
 );
 
 // ==========================================
@@ -293,7 +309,10 @@ public record StudentTimetableSessionItemDto(
     DateTime? CheckInAt,
     string? AttendanceNote,
     string? MicroGroupName,
-    string? AssignedWorksheetTitle
+    string? AssignedWorksheetTitle,
+    string? AssignedWorksheetId = null,
+    DateTime? WorksheetAssignedAt = null,
+    string? GroupFocus = null
 );
 
 public record StudentCourseTermProgressDto(

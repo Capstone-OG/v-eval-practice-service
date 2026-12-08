@@ -77,6 +77,44 @@ public class MistakeNotebookRepository : IMistakeNotebookRepository
         return (items, totalCount);
     }
 
+    public async Task<Dictionary<Guid, string?>> GetLatestWrongOptionsByQuestionIdsAsync(
+        Guid studentId,
+        IReadOnlyCollection<Guid> questionIds,
+        CancellationToken ct = default)
+    {
+        var result = new Dictionary<Guid, string?>();
+        if (questionIds == null || questionIds.Count == 0)
+            return result;
+
+        var idList = questionIds.Distinct().ToList();
+
+        var latestWrongAnswers = await (
+            from ans in _context.SubmissionAnswers.AsNoTracking()
+            join sub in _context.ExamSubmissions.AsNoTracking()
+                on ans.SubmissionId equals sub.SubmissionId
+            where sub.StudentId == studentId
+                  && idList.Contains(ans.QuestionId)
+                  && !ans.IsCorrect
+            orderby sub.CompletedAt descending, sub.StartedAt descending
+            select new
+            {
+                ans.QuestionId,
+                ans.SelectedOption
+            }
+        ).ToListAsync(ct);
+
+        foreach (var row in latestWrongAnswers)
+        {
+            if (!result.ContainsKey(row.QuestionId))
+            {
+                var opt = (row.SelectedOption ?? string.Empty).Trim().ToUpperInvariant();
+                result[row.QuestionId] = opt;
+            }
+        }
+
+        return result;
+    }
+
     public async Task AddAsync(MistakeNotebook item, CancellationToken ct = default)
     {
         item.CreatedAt = DateTime.SpecifyKind(item.CreatedAt, DateTimeKind.Utc);

@@ -68,4 +68,26 @@ public class ExamSubmissionRepository : IExamSubmissionRepository
     {
         return await _context.SaveChangesAsync(ct);
     }
+
+    public async Task<Dictionary<Guid, int>> GetFlaggedCountBatchAsync(
+        IEnumerable<Guid> studentIds,
+        CancellationToken ct = default)
+    {
+        var ids = studentIds.Where(id => id != Guid.Empty).Distinct().ToList();
+        if (ids.Count == 0)
+        {
+            return new Dictionary<Guid, int>();
+        }
+
+        var rows = await _context.ExamSubmissions
+            .AsNoTracking()
+            .Where(s => ids.Contains(s.StudentId)
+                        && s.IntegrityStatus == "FLAGGED_FOR_REVIEW"
+                        && s.MentorVerdict != "APPROVED")
+            .GroupBy(s => s.StudentId)
+            .Select(g => new { StudentId = g.Key, Count = g.Count() })
+            .ToListAsync(ct);
+
+        return rows.ToDictionary(x => x.StudentId, x => x.Count);
+    }
 }

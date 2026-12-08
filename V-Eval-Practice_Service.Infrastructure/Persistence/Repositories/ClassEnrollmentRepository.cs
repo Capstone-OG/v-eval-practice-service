@@ -467,4 +467,34 @@ public class ClassEnrollmentRepository : IClassEnrollmentRepository
     {
         return await _context.SaveChangesAsync(ct);
     }
+
+    public async Task<IReadOnlyList<(Guid StudentId, Guid ClassId, string ClassName, Guid? CampusId, Guid? TeacherId)>> GetStudentClassContextsAsync(
+        IEnumerable<Guid> studentIds,
+        CancellationToken ct = default)
+    {
+        var ids = studentIds?.Where(id => id != Guid.Empty).Distinct().ToList() ?? new List<Guid>();
+        if (ids.Count == 0)
+        {
+            return Array.Empty<(Guid, Guid, string, Guid?, Guid?)>();
+        }
+
+        var rows = await _context.ClassEnrollments
+            .AsNoTracking()
+            .Include(e => e.Class)
+            .Where(e => ids.Contains(e.StudentId) && e.Status == "ENROLLED" && e.Class != null)
+            .OrderByDescending(e => e.EnrolledAt)
+            .Select(e => new
+            {
+                e.StudentId,
+                e.ClassId,
+                ClassName = e.Class!.Name,
+                e.Class.CampusId,
+                e.Class.TeacherId
+            })
+            .ToListAsync(ct);
+
+        return rows
+            .Select(r => (r.StudentId, r.ClassId, r.ClassName, (Guid?)r.CampusId, r.TeacherId))
+            .ToList();
+    }
 }

@@ -14,6 +14,7 @@ using V_Eval_Practice_Service.Application.Features.Payments.Queries.GetPaymentSt
 using V_Eval_Practice_Service.Application.Features.Payments.Queries.GetPaymentTransactions;
 using V_Eval_Practice_Service.Application.Features.Payments.Queries.GetStudentPayments;
 using V_Eval_Practice_Service.Application.Features.Payments.Queries.GetStudentTuitionStatus;
+using V_Eval_Practice_Service.Application.Features.Payments.Queries.GetTuitionQuote;
 
 namespace V_Eval_Practice_Service.API.Controllers;
 
@@ -25,6 +26,53 @@ public class PaymentsController : ApiControllerBase
     public PaymentsController(ILogger<PaymentsController> logger)
     {
         _logger = logger;
+    }
+
+    /// <summary>
+    /// Tính báo giá học phí cá nhân hóa theo đồ thị kỹ năng (miễn buổi đã vững từ 85%, bù lỗ hổng khi ghép ngang tối đa 30% tiến độ) và kiểm tra cổng tuyển sinh
+    /// </summary>
+    [HttpGet("quote")]
+    public async Task<IActionResult> GetTuitionQuote(
+        [FromQuery] Guid? studentId,
+        [FromQuery] Guid courseId,
+        CancellationToken cancellationToken)
+    {
+        var resolvedStudentId = ResolveStudentId(studentId);
+        if (!resolvedStudentId.HasValue)
+        {
+            return BadRequest(new { message = "Không xác định được danh tính học sinh." });
+        }
+
+        var result = await Mediator.Send(new GetTuitionQuoteQuery(resolvedStudentId.Value, courseId), cancellationToken);
+        return HandleResult(result);
+    }
+
+    /// <summary>
+    /// Tính báo giá học phí đồng loạt cho toàn bộ các khóa học đang mở theo cơ sở của học sinh
+    /// </summary>
+    [HttpGet("quotes")]
+    public async Task<IActionResult> GetCourseQuotes(
+        [FromQuery] Guid? studentId,
+        [FromQuery] Guid? campusId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var resolvedStudentId = ResolveStudentId(studentId);
+        if (!resolvedStudentId.HasValue)
+        {
+            return BadRequest(new { message = "Không xác định được danh tính học sinh." });
+        }
+
+        var result = await Mediator.Send(new GetCourseQuotesByStudentQuery(resolvedStudentId.Value, campusId), cancellationToken);
+        return HandleResult(result);
+    }
+
+    private Guid? ResolveStudentId(Guid? studentId)
+    {
+        if (studentId.HasValue && studentId.Value != Guid.Empty) return studentId.Value;
+        var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        return !string.IsNullOrEmpty(userIdStr) && Guid.TryParse(userIdStr, out var parsed) && parsed != Guid.Empty
+            ? parsed
+            : null;
     }
 
     /// <summary>
@@ -55,7 +103,8 @@ public class PaymentsController : ApiControllerBase
             request.CourseId,
             request.ReturnUrl,
             request.CancelUrl,
-            request.TermId
+            request.TermId,
+            request.TargetScore
         );
 
         var result = await Mediator.Send(command, cancellationToken);
@@ -203,6 +252,7 @@ public class CreatePaymentLinkApiRequest
     public Guid? ParentId { get; set; }
     public Guid CourseId { get; set; }
     public Guid? TermId { get; set; }
+    public int? TargetScore { get; set; }
     public string ReturnUrl { get; set; } = string.Empty;
     public string CancelUrl { get; set; } = string.Empty;
 }

@@ -22,6 +22,8 @@ public class SubmitMockExamCommandHandler : IRequestHandler<SubmitMockExamComman
     private readonly Application.Common.Interfaces.Services.IClassHeatmapAggregatorService _aggregatorService;
     private readonly IClassEnrollmentRepository _classEnrollmentRepository;
     private readonly ILogger<SubmitMockExamCommandHandler> _logger;
+    private readonly Application.Common.Interfaces.Services.IClassPromotionService? _classPromotionService;
+    private readonly ISender? _mediator;
 
     public SubmitMockExamCommandHandler(
         IMockExamRepository mockExamRepository,
@@ -30,7 +32,9 @@ public class SubmitMockExamCommandHandler : IRequestHandler<SubmitMockExamComman
         ILearningProfileRepository learningProfileRepository,
         Application.Common.Interfaces.Services.IClassHeatmapAggregatorService aggregatorService,
         IClassEnrollmentRepository classEnrollmentRepository,
-        ILogger<SubmitMockExamCommandHandler> logger)
+        ILogger<SubmitMockExamCommandHandler> logger,
+        Application.Common.Interfaces.Services.IClassPromotionService? classPromotionService = null,
+        ISender? mediator = null)
     {
         _mockExamRepository = mockExamRepository;
         _contentGrpcClient = contentGrpcClient;
@@ -39,6 +43,8 @@ public class SubmitMockExamCommandHandler : IRequestHandler<SubmitMockExamComman
         _aggregatorService = aggregatorService;
         _classEnrollmentRepository = classEnrollmentRepository;
         _logger = logger;
+        _classPromotionService = classPromotionService;
+        _mediator = mediator;
     }
 
     public async Task<Result<SubmitMockExamResponseDto>> Handle(
@@ -192,13 +198,19 @@ public class SubmitMockExamCommandHandler : IRequestHandler<SubmitMockExamComman
         int totalQuestions = scoringKeys.Count;
         int totalScore = totalCorrect * 10; // Điểm số chuẩn hóa (120 câu * 10 = 1200 điểm)
 
-        // 4. Áp dụng quy tắc giám sát thi (Academic Integrity BR-20)
-        bool isFlagged = submission.IntegrityStatus == "FLAGGED_FOR_REVIEW" || submission.TabDepartureCount > 3;
+        // 4. Áp dụng quy tắc giám sát thi (Academic Integrity BR-20) — đồng bộ ngưỡng >= 3 lần với FE khóa bài
+        bool isFlagged = submission.IntegrityStatus == "FLAGGED_FOR_REVIEW" || submission.TabDepartureCount >= 3;
         submission.TotalQuestions = totalQuestions;
         submission.TotalCorrect = totalCorrect;
         submission.TotalScore = totalScore;
         submission.TotalTimeSpentSeconds = totalTimeSpent;
         submission.CompletedAt = DateTime.UtcNow;
+
+        var existingEnrollment = await _classEnrollmentRepository.GetEnrollmentByStudentIdAsync(submission.StudentId, cancellationToken);
+        if (!submission.EnrolledClassId.HasValue && existingEnrollment != null)
+        {
+            submission.EnrolledClassId = existingEnrollment.ClassId;
+        }
 
         if (isFlagged)
         {
@@ -250,7 +262,7 @@ public class SubmitMockExamCommandHandler : IRequestHandler<SubmitMockExamComman
                 mockExamsTaken: 1,
                 cancellationToken);
 
-            var enrollment = await _classEnrollmentRepository.GetEnrollmentByStudentIdAsync(submission.StudentId, cancellationToken);
+            var enrollment = existingEnrollment;
             Guid targetClassId = enrollment?.ClassId ?? Guid.Empty;
             if (targetClassId == Guid.Empty && skillGroups.Count > 0)
             {
@@ -299,6 +311,41 @@ public class SubmitMockExamCommandHandler : IRequestHandler<SubmitMockExamComman
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "[Flow 5] Lỗi khi cập nhật activity hoặc heatmap write-through sau khi thi thử cho học sinh {StudentId}", submission.StudentId);
+        }
+
+        // 8. K-Means Progression (> 80%): Tự động kiểm tra và đề xuất chuyển lên nhóm/lớp Nâng cao sau test định kỳ
+        if (!isFlagged && _classPromotionService != null)
+        {
+            try
+            {
+                await _classPromotionService.EvaluateAndCreatePromotionAsync(submission.StudentId, submission.SubmissionId, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "[Flow 2] Không thể đánh giá đề xuất nâng nhóm sau khi nộp bài {SubmissionId}", submission.SubmissionId);
+            }
+        }
+
+        // 9. Tự động tính lại dự báo 95% SEM & Toa bù điểm Knapsack ROI (Core Flow 6)
+        if (!isFlagged && _mediator != null)
+        {
+            try
+            {
+                await _mediator.Send(
+                    new V_Eval_Practice_Service.Application.Features.Predictions.Commands.RecalculatePrediction.RecalculatePredictionCommand(
+                        submission.StudentId,
+                        new V_Eval_Practice_Service.Application.Features.Predictions.DTOs.RecalculatePredictionRequestDto
+                        {
+                            StudentId = submission.StudentId,
+                            TriggerSource = "MOCK_EXAM",
+                            ReferenceSubmissionId = submission.SubmissionId
+                        }),
+                    cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "[Flow 6] Không thể tự động tính lại dự báo sau thi thử {SubmissionId}", submission.SubmissionId);
+            }
         }
 
         string responseMessage = isFlagged

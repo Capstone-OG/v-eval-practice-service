@@ -14,6 +14,15 @@ public class Payment
     public Guid ParentId { get; set; }
     public string PaymentType { get; set; } = "TUITION";
     public decimal Amount { get; set; }
+    public decimal? UnitPrice { get; set; }
+    public int? TotalSessions { get; set; }
+    public decimal? CourseProgressPct { get; set; }
+    public int? RemainingSessions { get; set; }
+    public int? ExemptSessions { get; set; }
+    public int? MakeupSessions { get; set; }
+    public int? PayableSessions { get; set; }
+    public int? TargetScore { get; set; }
+    public string? QuoteBreakdownJson { get; set; }
     public string Method { get; set; } = "PAYOS";
     public string Status { get; set; } = "PENDING"; // PENDING, PROCESSING, SUCCESS, FAILED, REFUNDED
     public string? TransactionRef { get; set; }

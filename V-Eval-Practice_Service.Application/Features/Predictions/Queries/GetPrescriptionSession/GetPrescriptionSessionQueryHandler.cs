@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
+using Microsoft.Extensions.Logging;
 using V_Eval_Practice_Service.Application.Common.Interfaces;
 using V_Eval_Practice_Service.Application.Common.Interfaces.Repositories;
 using V_Eval_Practice_Service.Application.Common.Models;
@@ -12,161 +13,119 @@ using V_Eval_Practice_Service.Application.Features.Predictions.DTOs;
 
 namespace V_Eval_Practice_Service.Application.Features.Predictions.Queries.GetPrescriptionSession;
 
-public class GetPrescriptionSessionQueryHandler : IRequestHandler<GetPrescriptionSessionQuery, Result<PrescriptionSessionResponseDto>>
+public class GetPrescriptionSessionQueryHandler
+    : IRequestHandler<GetPrescriptionSessionQuery, Result<PrescriptionSessionResponseDto>>
 {
-    private readonly IScorePredictionRepository _predictionRepository;
-    private readonly IContentGrpcClient _contentGrpcClient;
-    private static readonly JsonSerializerOptions JsonOptions = new() 
-    { 
-        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower, 
-        PropertyNameCaseInsensitive = true 
-    };
+    private readonly IScorePredictionRepository _predictionRepo;
+    private readonly IContentGrpcClient _contentGrpc;
+    private readonly ILogger<GetPrescriptionSessionQueryHandler> _logger;
 
     public GetPrescriptionSessionQueryHandler(
-        IScorePredictionRepository predictionRepository,
-        IContentGrpcClient contentGrpcClient)
+        IScorePredictionRepository predictionRepo,
+        IContentGrpcClient contentGrpc,
+        ILogger<GetPrescriptionSessionQueryHandler> logger)
     {
-        _predictionRepository = predictionRepository;
-        _contentGrpcClient = contentGrpcClient;
+        _predictionRepo = predictionRepo;
+        _contentGrpc = contentGrpc;
+        _logger = logger;
     }
 
-    public async Task<Result<PrescriptionSessionResponseDto>> Handle(GetPrescriptionSessionQuery request, CancellationToken cancellationToken)
+    public async Task<Result<PrescriptionSessionResponseDto>> Handle(
+        GetPrescriptionSessionQuery request,
+        CancellationToken cancellationToken)
     {
-        if (request.StudentId == Guid.Empty)
-        {
-            return Result<PrescriptionSessionResponseDto>.Failure(
-                Error.Unauthorized("Auth.StudentIdRequired", "Không tìm thấy định danh học sinh hợp lệ."));
-        }
-
-        if (string.IsNullOrWhiteSpace(request.PatternId))
-        {
-            return Result<PrescriptionSessionResponseDto>.Failure(
-                Error.Validation("Prescription.PatternIdRequired", "Mã dạng bài (patternId) không được để trống."));
-        }
-
-        var prediction = await _predictionRepository.GetLatestByStudentIdAsync(request.StudentId, cancellationToken);
+        var prediction = await _predictionRepo.GetLatestByStudentIdAsync(request.StudentId, cancellationToken);
         if (prediction == null || string.IsNullOrWhiteSpace(prediction.PrescriptionItems))
         {
             return Result<PrescriptionSessionResponseDto>.Failure(
-                Error.NotFound("Prediction.NotFound", "Chưa tìm thấy dữ liệu Toa thuốc bù điểm cho học sinh này. Vui lòng hoàn thành bài thi thử chuẩn hóa hoặc kích hoạt tính toán."));
+                Error.NotFound("Prescription.NotFound", "Chưa tìm thấy toa thuốc bù điểm cho học sinh."));
         }
 
-        List<PrescriptionItemDto> prescriptions;
+        List<PrescriptionItemDto>? items;
         try
         {
-            prescriptions = JsonSerializer.Deserialize<List<PrescriptionItemDto>>(prediction.PrescriptionItems, JsonOptions) ?? new();
+            items = JsonSerializer.Deserialize<List<PrescriptionItemDto>>(prediction.PrescriptionItems);
         }
         catch
         {
-            prescriptions = new List<PrescriptionItemDto>();
+            return Result<PrescriptionSessionResponseDto>.Failure(
+                Error.Validation("Prescription.InvalidData", "Dữ liệu toa thuốc không hợp lệ."));
         }
 
-        var targetPrescription = prescriptions.FirstOrDefault(p =>
-            string.Equals(p.PatternId, request.PatternId, StringComparison.OrdinalIgnoreCase));
+        var targetItem = items?.FirstOrDefault(p =>
+            string.Equals(p.PatternId, request.PatternId, StringComparison.OrdinalIgnoreCase) ||
+            p.SkillId.ToString().Equals(request.PatternId, StringComparison.OrdinalIgnoreCase));
 
-        if (targetPrescription == null)
+        if (targetItem == null)
         {
             return Result<PrescriptionSessionResponseDto>.Failure(
-                Error.NotFound("Prescription.PatternNotFound", $"Dạng bài '{request.PatternId}' không nằm trong Toa thuốc bù điểm hiện tại của học sinh."));
+                Error.NotFound("Prescription.ItemNotFound", $"Không tìm thấy chuyên đề {request.PatternId} trong toa thuốc."));
         }
 
-        // Bốc câu hỏi biến thể từ Content Service
-        List<PrescriptionQuestionDto> questionDtos = new();
-
-        try
+        MilestoneQuizResultDto? quiz = null;
+        if (targetItem.SkillId != Guid.Empty)
         {
-            var milestoneQuiz = await _contentGrpcClient.GetMilestoneQuizAsync(targetPrescription.SkillId, null, questionCount: 3, cancellationToken);
-            if (milestoneQuiz != null && milestoneQuiz.Questions.Count > 0)
+            quiz = await _contentGrpc.GetMilestoneQuizAsync(targetItem.SkillId, null, 5, cancellationToken);
+        }
+
+        if (quiz == null || quiz.Questions.Count == 0)
+        {
+            var tree = await _contentGrpc.GetSkillsTreeAsync(cancellationToken);
+            var primaryNode = tree.FirstOrDefault(s => s.SkillId == targetItem.SkillId);
+            var candidateNodes = tree
+                .Where(s => s.SkillId != targetItem.SkillId &&
+                            (primaryNode != null && !string.IsNullOrWhiteSpace(primaryNode.DomainCode)
+                                ? string.Equals(s.DomainCode, primaryNode.DomainCode, StringComparison.OrdinalIgnoreCase)
+                                : s.QuestionCount > 0))
+                .OrderByDescending(s => s.QuestionCount)
+                .Take(3);
+
+            foreach (var sibling in candidateNodes)
             {
-                int order = 1;
-                foreach (var q in milestoneQuiz.Questions)
+                quiz = await _contentGrpc.GetMilestoneQuizAsync(sibling.SkillId, null, 5, cancellationToken);
+                if (quiz != null && quiz.Questions.Count > 0)
                 {
-                    questionDtos.Add(new PrescriptionQuestionDto
-                    {
-                        QuestionId = q.QuestionId,
-                        QuestionOrder = order++,
-                        Content = q.Content,
-                        Options = q.Options.Select(o => new PrescriptionOptionDto
-                        {
-                            OptionId = o.OptionId,
-                            Content = o.Content
-                        }).ToList(),
-                        DifficultyB = q.DifficultyLevel * 0.2
-                    });
+                    _logger.LogInformation(
+                        "[Flow 6] Lấy câu hỏi thực từ kỹ năng cùng domain {SiblingSkillId} cho chuyên đề {PatternId}",
+                        sibling.SkillId, targetItem.PatternId);
+                    break;
                 }
             }
         }
-        catch
+
+        if (quiz == null || quiz.Questions.Count == 0)
         {
-            // Fallback an toàn nếu gRPC Content Service bận
+            return Result<PrescriptionSessionResponseDto>.Failure(
+                Error.NotFound("Prescription.QuestionsUnavailable",
+                    $"Ngân hàng đề Content Service hiện chưa có câu hỏi thực cho chuyên đề \"{targetItem.PatternName}\"."));
         }
 
-        // Nếu Content Service chưa có câu hỏi hoặc đang khởi động, cấp 3 câu hỏi biến thể chuẩn hoá theo dạng bài
-        if (questionDtos.Count == 0)
-        {
-            questionDtos = GenerateFallbackQuestions(targetPrescription);
-        }
-
-        var response = new PrescriptionSessionResponseDto
-        {
-            SessionId = Guid.NewGuid(),
-            PatternId = targetPrescription.PatternId,
-            PatternName = targetPrescription.PatternName,
-            TargetDeltaScore = targetPrescription.DeltaScore,
-            SuggestedDurationMinutes = 15,
-            TotalQuestions = questionDtos.Count,
-            Questions = questionDtos
-        };
-
-        return Result<PrescriptionSessionResponseDto>.Success(response);
-    }
-
-    private static List<PrescriptionQuestionDto> GenerateFallbackQuestions(PrescriptionItemDto prescription)
-    {
-        return new List<PrescriptionQuestionDto>
-        {
-            new()
+        var questions = quiz.Questions
+            .OrderBy(q => q.QuestionOrder)
+            .Take(5)
+            .Select((q, index) => new PrescriptionQuestionDto
             {
-                QuestionId = Guid.NewGuid(),
-                QuestionOrder = 1,
-                Content = $"[Biến thể 1 - {prescription.PatternName}] Cho các mệnh đề logic P, Q. Biết rằng mệnh đề P kéo theo Q là đúng và P đúng. Kết luận nào sau đây là bắt buộc phải đúng?",
-                Options = new List<PrescriptionOptionDto>
+                QuestionId = q.QuestionId,
+                QuestionOrder = index + 1,
+                Content = q.Content,
+                DifficultyB = q.DifficultyLevel,
+                Options = q.Options.Select(o => new PrescriptionOptionDto
                 {
-                    new() { OptionId = "A", Content = "Mệnh đề Q phải đúng." },
-                    new() { OptionId = "B", Content = "Mệnh đề Q có thể sai." },
-                    new() { OptionId = "C", Content = "Cả P và Q đều sai." },
-                    new() { OptionId = "D", Content = "Không xác định được giá trị chân lý của Q." }
-                },
-                DifficultyB = 0.2
-            },
-            new()
-            {
-                QuestionId = Guid.NewGuid(),
-                QuestionOrder = 2,
-                Content = $"[Biến thể 2 - {prescription.PatternName}] Trong điều kiện thực tế, nếu phủ định của mệnh đề điều kiện được thiết lập, hãy chọn nhận định chính xác nhất về tính khả thi của hệ thống:",
-                Options = new List<PrescriptionOptionDto>
-                {
-                    new() { OptionId = "A", Content = "Tiền đề đúng nhưng kết luận sai." },
-                    new() { OptionId = "B", Content = "Tiền đề sai và kết luận đúng." },
-                    new() { OptionId = "C", Content = "Cả hai vế đều đảo ngược hoàn toàn." },
-                    new() { OptionId = "D", Content = "Hệ thống luôn rơi vào nghịch lý tự thân." }
-                },
-                DifficultyB = 0.4
-            },
-            new()
-            {
-                QuestionId = Guid.NewGuid(),
-                QuestionOrder = 3,
-                Content = $"[Biến thể 3 - {prescription.PatternName}] Ứng dụng quy nạp logic vào việc suy diễn tập nghiệm, kết quả suy luận hợp lệ cuối cùng đạt được là:",
-                Options = new List<PrescriptionOptionDto>
-                {
-                    new() { OptionId = "A", Content = "Tập nghiệm là giao của các điều kiện ràng buộc độc lập." },
-                    new() { OptionId = "B", Content = "Tập nghiệm là hợp của các phủ định rời rạc." },
-                    new() { OptionId = "C", Content = "Tập nghiệm luôn là tập rỗng." },
-                    new() { OptionId = "D", Content = "Mọi phần tử bất kỳ đều thỏa mãn điều kiện biên." }
-                },
-                DifficultyB = 0.5
-            }
-        };
+                    OptionId = o.OptionId,
+                    Content = o.Content
+                }).ToList()
+            })
+            .ToList();
+
+        return Result<PrescriptionSessionResponseDto>.Success(new PrescriptionSessionResponseDto
+        {
+            SessionId = quiz.ExamId != Guid.Empty ? quiz.ExamId : Guid.NewGuid(),
+            PatternId = targetItem.PatternId,
+            PatternName = targetItem.PatternName,
+            TargetDeltaScore = targetItem.DeltaScore,
+            SuggestedDurationMinutes = Math.Clamp(quiz.DurationMinutes > 0 ? quiz.DurationMinutes : questions.Count * 3, 10, 45),
+            TotalQuestions = questions.Count,
+            Questions = questions
+        });
     }
 }

@@ -12,6 +12,8 @@ using V_Eval_Practice_Service.Application.Features.MockExams.Commands.UploadSnap
 using V_Eval_Practice_Service.Application.Features.MockExams.DTOs;
 using V_Eval_Practice_Service.Application.Features.MockExams.Queries.GetFlaggedSubmissions;
 using V_Eval_Practice_Service.Application.Features.MockExams.Queries.GetMockExamDetail;
+using V_Eval_Practice_Service.Application.Features.MockExams.Queries.GetMockExamSnapshots;
+using V_Eval_Practice_Service.Application.Features.MockExams.Queries.GetTeacherMockSubmissions;
 
 namespace V_Eval_Practice_Service.API.Controllers;
 
@@ -132,10 +134,36 @@ public class MockExamsController : ApiControllerBase
     [HttpGet("{submissionId:guid}")]
     [ProducesResponseType(typeof(Result<GetMockExamDetailResponseDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(Result<GetMockExamDetailResponseDto>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(Result<GetMockExamDetailResponseDto>), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(Result<GetMockExamDetailResponseDto>), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetMockExamDetail([FromRoute] Guid submissionId)
     {
-        var query = new GetMockExamDetailQuery(submissionId);
+        var caller = ResolveCallerContext();
+        var query = new GetMockExamDetailQuery(
+            SubmissionId: submissionId,
+            RequestingUserId: caller.UserId == Guid.Empty ? null : caller.UserId,
+            IsStudentOnly: caller.IsStudentOnly,
+            IsTeacherOnly: caller.IsTeacherOnly);
+        var result = await Mediator.Send(query);
+        return HandleResult(result);
+    }
+
+    /// <summary>
+    /// API 5.1: Truy xuất danh sách ảnh chụp webcam giám sát (Proctoring Snapshots) của một bài thi thử
+    /// </summary>
+    [HttpGet("{submissionId:guid}/snapshots")]
+    [ProducesResponseType(typeof(Result<GetMockExamSnapshotsResponseDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(Result<GetMockExamSnapshotsResponseDto>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(Result<GetMockExamSnapshotsResponseDto>), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(Result<GetMockExamSnapshotsResponseDto>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetMockExamSnapshots([FromRoute] Guid submissionId)
+    {
+        var caller = ResolveCallerContext();
+        var query = new GetMockExamSnapshotsQuery(
+            SubmissionId: submissionId,
+            RequestingUserId: caller.UserId == Guid.Empty ? null : caller.UserId,
+            IsStudentOnly: caller.IsStudentOnly,
+            IsTeacherOnly: caller.IsTeacherOnly);
         var result = await Mediator.Send(query);
         return HandleResult(result);
     }
@@ -145,9 +173,34 @@ public class MockExamsController : ApiControllerBase
     /// </summary>
     [HttpGet("flagged-reviews")]
     [ProducesResponseType(typeof(Result<System.Collections.Generic.IReadOnlyList<FlaggedMockExamDto>>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> GetFlaggedReviews([FromQuery] Guid? classId = null)
     {
-        var query = new GetFlaggedSubmissionsQuery(classId);
+        var caller = ResolveCallerContext();
+        var query = new GetFlaggedSubmissionsQuery(
+            ClassId: classId,
+            RequestingTeacherId: caller.UserId == Guid.Empty ? null : caller.UserId,
+            IsTeacherOnly: caller.IsTeacherOnly);
+        var result = await Mediator.Send(query);
+        return HandleResult(result);
+    }
+
+    /// <summary>
+    /// API 5.6: Lấy toàn bộ bài thi thử 120 câu (kèm số lượng ảnh webcam) của học sinh thuộc lớp giáo viên phụ trách
+    /// </summary>
+    [HttpGet("teacher-submissions")]
+    [ProducesResponseType(typeof(Result<System.Collections.Generic.IReadOnlyList<FlaggedMockExamDto>>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> GetTeacherMockSubmissions(
+        [FromQuery] Guid? classId = null,
+        [FromQuery] bool flaggedOnly = false)
+    {
+        var caller = ResolveCallerContext();
+        var query = new GetTeacherMockSubmissionsQuery(
+            ClassId: classId,
+            RequestingTeacherId: caller.UserId == Guid.Empty ? null : caller.UserId,
+            IsTeacherOnly: caller.IsTeacherOnly,
+            FlaggedOnly: flaggedOnly);
         var result = await Mediator.Send(query);
         return HandleResult(result);
     }
@@ -166,13 +219,20 @@ public class MockExamsController : ApiControllerBase
     [HttpPatch("{submissionId:guid}/mentor-review")]
     [ProducesResponseType(typeof(Result<MentorReviewResponseDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(Result<MentorReviewResponseDto>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(Result<MentorReviewResponseDto>), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(Result<MentorReviewResponseDto>), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(Result<MentorReviewResponseDto>), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> MentorReview(
         [FromRoute] Guid submissionId,
         [FromBody] MentorReviewRequestDto request)
     {
-        var command = new MentorReviewCommand(submissionId, request.Verdict, request.Notes);
+        var caller = ResolveCallerContext();
+        var command = new MentorReviewCommand(
+            SubmissionId: submissionId,
+            Verdict: request.Verdict,
+            Notes: request.Notes,
+            RequestingTeacherId: caller.UserId == Guid.Empty ? null : caller.UserId,
+            IsTeacherOnly: caller.IsTeacherOnly);
         var result = await Mediator.Send(command);
         return HandleResult(result);
     }

@@ -23,7 +23,8 @@ public record MistakeNotebookItemDto(
     bool IsMastered,
     DateTime? LastReviewedAt,
     DateTime CreatedAt,
-    DateTime UpdatedAt
+    DateTime UpdatedAt,
+    string? WrongOption = null
 );
 
 /// <summary>
@@ -60,7 +61,10 @@ public record DailyReviewQuestionDto(
     int ConsecutiveCorrect,
     string? CognitiveErrorTag,
     string? StudentNotes,
-    bool IsIsomorphicVariant
+    bool IsIsomorphicVariant,
+    string? PassageTitle = null,
+    string? PassageContent = null,
+    string? PassageImageUrl = null
 );
 
 /// <summary>

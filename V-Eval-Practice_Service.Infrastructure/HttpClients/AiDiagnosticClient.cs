@@ -155,9 +155,9 @@ public class AiDiagnosticClient : IAiDiagnosticClient
 
         string placementName = placementClass switch
         {
-            "FOUNDATION" => "Lớp Nền tảng (Foundation)",
-            "BREAKTHROUGH" => "Lớp Bứt phá (Breakthrough)",
-            _ => "Lớp Tăng tốc (Acceleration)"
+            "FOUNDATION" => "Lớp Cơ bản (Nền tảng)",
+            "BREAKTHROUGH" => "Lớp Bứt phá",
+            _ => "Lớp Tăng tốc"
         };
 
         string commentary = $"Dựa trên kết quả bài kiểm tra chẩn đoán, năng lực của bạn được xếp vào {placementName} (ước lượng θ = {theta0:F2}). Bạn đạt độ chính xác {accuracy * 100:F1}% trên 30 câu hỏi.";

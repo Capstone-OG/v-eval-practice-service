@@ -30,6 +30,20 @@ public class ClassGroupRepository : IClassGroupRepository
             .ToListAsync(ct);
     }
 
+    public async Task<IReadOnlyList<ClassGroup>> GetAssignedGroupsByStudentIdAsync(Guid studentId, CancellationToken ct = default)
+    {
+        return await _context.ClassGroupMembers
+            .AsNoTracking()
+            .Include(m => m.Group)
+                .ThenInclude(g => g!.Class)
+            .Where(m => m.StudentId == studentId
+                && m.Group != null
+                && !string.IsNullOrWhiteSpace(m.Group.AssignedWorksheetId))
+            .Select(m => m.Group!)
+            .OrderByDescending(g => g.WorksheetAssignedAt ?? g.CreatedAt)
+            .ToListAsync(ct);
+    }
+
     public async Task<ClassGroup?> GetGroupByIdAsync(Guid groupId, CancellationToken ct = default)
     {
         return await _context.ClassGroups

@@ -1,7 +1,7 @@
-## [06/12/2026]
+## [08/12/2026] - Hoàn tất xử lý merge backend
 
-- Cập nhật Practice API appsettings.json: PostgreSQL, gRPC Identity/Content, RAG, JWT, PayOS và Logging theo cấu hình cung cấp.
-- Kiểm tra JSON và đối chiếu toàn bộ cấu hình đạt; Development chỉ ghi đè Logging.
-- Chưa build, restart hoặc kiểm tra kết nối runtime/thanh toán.
+- Xử lý conflict tài liệu, giữ nội dung hai nhánh; UPDATE.md chỉ giữ ngày hiện tại.
+- Giữ cấu hình local trong appsettings.json và bổ sung ContentSettings từ nhánh incoming.
+- API build: 0 warnings, 0 errors; unit tests: 87/87 passed.
+- Không xác nhận toàn bộ tích hợp runtime hoặc dịch vụ bên ngoài.
 
-- Xóa đúng 3 giao dịch PENDING theo ảnh người dùng, đã sao lưu và xác minh trong transaction; giữ nguyên đơn SUCCESS, không có giao dịch con bị xóa.

@@ -19,6 +19,18 @@ public interface IMockExamRepository
     Task AddSnapshotAsync(ProctoringSnapshot snapshot, CancellationToken ct = default);
     Task AddAnswersAsync(IEnumerable<SubmissionAnswer> answers, CancellationToken ct = default);
     Task<IReadOnlyList<ProctoringSnapshot>> GetSnapshotsBySubmissionIdAsync(Guid submissionId, CancellationToken ct = default);
-    Task<IReadOnlyList<ExamSubmission>> GetFlaggedSubmissionsAsync(Guid? classId = null, CancellationToken ct = default);
+    Task<IReadOnlyList<ExamSubmission>> GetFlaggedSubmissionsAsync(
+        Guid? classId = null,
+        Guid? requestingTeacherId = null,
+        bool isTeacherOnly = false,
+        CancellationToken ct = default);
+    Task<IReadOnlyList<ExamSubmission>> GetTeacherClassSubmissionsAsync(
+        Guid? classId = null,
+        Guid? requestingTeacherId = null,
+        bool isTeacherOnly = false,
+        bool flaggedOnly = false,
+        CancellationToken ct = default);
+    Task<bool> IsClassManagedByTeacherAsync(Guid classId, Guid teacherId, CancellationToken ct = default);
+    Task<bool> CanTeacherAccessStudentAsync(Guid teacherId, Guid studentId, Guid? submissionEnrolledClassId = null, CancellationToken ct = default);
     Task<int> SaveChangesAsync(CancellationToken ct = default);
 }

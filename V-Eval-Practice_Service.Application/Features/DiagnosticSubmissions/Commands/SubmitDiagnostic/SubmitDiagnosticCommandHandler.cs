@@ -492,13 +492,13 @@ public class SubmitDiagnosticCommandHandler : IRequestHandler<SubmitDiagnosticCo
                 priorsBySkillKey[skGuid] = Math.Clamp(sp.PL0, 0.05, 0.98);
             }
         }
-        else
+
+        // Luôn ưu tiên tỷ lệ trả lời đúng đo trực tiếp cho các kỹ năng có trong bài thi đầu vào
+        // để đồng bộ 100% giữa màn hình Kết quả chi tiết, Heatmap, Báo giá học phí & Lược bỏ Roadmap.
+        foreach (var sb in skillBreakdowns)
         {
-            foreach (var sb in skillBreakdowns)
-            {
-                var skGuid = ToSkillGuid(sb.SkillId);
-                priorsBySkillKey[skGuid] = Math.Clamp(sb.AccuracyPercentage / 100.0, 0.05, 0.98);
-            }
+            var skGuid = ToSkillGuid(sb.SkillId);
+            priorsBySkillKey[skGuid] = Math.Round(Math.Clamp(sb.AccuracyPercentage / 100.0, 0.05, 0.98), 4);
         }
 
         if (priorsBySkillKey.Count > 0)
@@ -653,10 +653,16 @@ public class SubmitDiagnosticCommandHandler : IRequestHandler<SubmitDiagnosticCo
             .GroupBy(q => q.SkillId)
             .ToDictionary(g => g.Key, g => (SkillName: g.First().SkillName, DomainName: g.First().DomainName), StringComparer.OrdinalIgnoreCase);
 
+        var skillBreakdownById = skillBreakdowns
+            .Where(s => !string.IsNullOrEmpty(s.SkillId))
+            .GroupBy(s => s.SkillId, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
         var skillPriorDtos = aiResult?.SkillPriors?.Select(p =>
         {
             skillNameMap.TryGetValue(p.SkillId, out var directInfo);
             curriculumSkillInfoMap.TryGetValue(p.SkillId, out var treeInfo);
+            skillBreakdownById.TryGetValue(p.SkillId, out var directBreakdown);
 
             var resolvedSkillName = !string.IsNullOrWhiteSpace(directInfo.SkillName)
                 ? directInfo.SkillName
@@ -678,6 +684,10 @@ public class SubmitDiagnosticCommandHandler : IRequestHandler<SubmitDiagnosticCo
                 DomainName = resolvedDomainName,
                 ThetaSkill = p.ThetaSkill,
                 PL0 = p.PL0,
+                AccuracyPercentage = directBreakdown?.AccuracyPercentage,
+                TotalQuestions = directBreakdown?.TotalQuestions ?? 0,
+                CorrectCount = directBreakdown?.CorrectCount ?? 0,
+                SubjectName = directBreakdown?.SubjectName ?? string.Empty,
                 Source = p.Source
             };
         }).ToList() ?? new List<DiagnosticSkillPriorDto>();
@@ -697,6 +707,10 @@ public class SubmitDiagnosticCommandHandler : IRequestHandler<SubmitDiagnosticCo
                     DomainName = !string.IsNullOrWhiteSpace(sb.DomainName) ? sb.DomainName : GetDefaultDomainName(domCode),
                     ThetaSkill = thetaSkill,
                     PL0 = pl0,
+                    AccuracyPercentage = sb.AccuracyPercentage,
+                    TotalQuestions = sb.TotalQuestions,
+                    CorrectCount = sb.CorrectCount,
+                    SubjectName = sb.SubjectName,
                     Source = "measured"
                 };
             }).ToList();
@@ -733,6 +747,24 @@ public class SubmitDiagnosticCommandHandler : IRequestHandler<SubmitDiagnosticCo
             RadarChart = radarDtos,
             SkillPriors = skillPriorDtos
         };
+
+        try
+        {
+            await _mediator.Send(
+                new V_Eval_Practice_Service.Application.Features.Predictions.Commands.RecalculatePrediction.RecalculatePredictionCommand(
+                    submission.StudentId,
+                    new V_Eval_Practice_Service.Application.Features.Predictions.DTOs.RecalculatePredictionRequestDto
+                    {
+                        StudentId = submission.StudentId,
+                        TriggerSource = "DIAGNOSTIC_EXAM",
+                        ReferenceSubmissionId = submission.SubmissionId
+                    }),
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[Flow 6] Không thể tự động tính lại dự báo sau Diagnostic cho học sinh {StudentId}", submission.StudentId);
+        }
 
         return Result<SubmitDiagnosticResponseDto>.Success(responseDto);
     }

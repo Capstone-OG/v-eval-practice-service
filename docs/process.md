@@ -205,3 +205,33 @@ Infrastructure and billing operations: API configuration and record previously p
 | Item | Status |
 | --- | --- |
 | Service checkpoint | Reviewed for separate service commit |
+| 135 | **Phân Quyền Giáo Viên Xem Ảnh Webcam Thi Thử, Gắn `EnrolledClassId` & Đồng Bộ Ngưỡng `>= 3` [03/12/2026]** | `MockExamsController.cs`, `ApiControllerBase.cs`, `MockExamAccessGuard.cs`, `StartMockExamCommandHandler.cs`, `SubmitMockExamCommandHandler.cs`, `LogTabDepartureCommandHandler.cs`, `MockExamRepository.cs`, `GetTeacherMockSubmissionsQuery.cs`, `GetMockExamSnapshotsQuery.cs` | 🟢 Hoàn thành | 100% | Gắn `EnrolledClassId` theo `ClassEnrollments` lúc start/submit `MOCK_EXAM`, đồng bộ ngưỡng cắm cờ `TabDepartureCount >= 3`, thêm API `teacher-submissions` & `{submissionId}/snapshots`, chặn xem/duyệt chéo lớp (`403 Forbidden`); `63/63` tests pass |
+| 136 | **Luồng 2: Học Phí Cá Nhân Hóa PayOS (Miễn `>= 85%`, Bù `50%` Đơn Giá, Cổng `30%`, Quote Snapshot), Lược Bỏ Roadmap, Xếp Lớp K-Means & Đề Xuất Nâng Nhóm `> 80%` [04/12/2026]** | `TuitionQuoteCalculator.cs`, `TuitionQuoteService.cs`, `PaymentDtos.cs`, `SubmitDiagnosticCommandHandler.cs`, `PracticeFlow2SchemaEnsurer.cs`, `PaymentsController.cs`, `CreatePaymentLinkCommandHandler.cs`, `ProcessPayOsWebhookCommandHandler.cs`, `GenerateRoadmapCommandHandler.cs`, `ClassPromotionService.cs`, `ClassesController.cs`, `TuitionQuoteAndFlow2Tests.cs` | 🟢 Hoàn thành | 100% | API `quote` / `quotes` tính `` `UnitPrice*(S_remain-Exempt_M85) + 50%*UnitPrice*Makeup_W70` `` (`MakeupUnitPrice`, giữ tỷ lệ đúng trực tiếp ở `SubmitDiagnostic` & đối chiếu `ExamSubmissions` không hardcode cho ô `"DIAGNOSTIC"` trong `TuitionQuoteService`, lọc/sort `PATTERN`, quy đổi tỷ lệ khi `< TotalSessions`, gợi ý khóa mở tiến độ thấp nhất), chặn khóa `> 30%` & seed khóa Tháng 7 `80%`, khóa Quote Snapshot vào PayOS, webhook đối soát `Amount` + xếp lớp K-Means + lược bỏ node `>= 85%`, đề xuất nâng nhóm `> 80%`; `73/73` tests pass, API build `0` lỗi |
+| 137 | **Đồng Bộ Chỉ Số Chính Xác Thật Trên `DiagnosticSkillPriorDto`, Việt Hóa Fallback AI, Hạ Giá Chữa Đề `10k/buổi` (`20%` Video Record) & API Phiếu Bài Tập Nhóm Vi Mô Cho Học Sinh [05/12/2026]** | `DiagnosticSubmissionDtos.cs`, `SubmitDiagnosticCommandHandler.cs`, `GetDiagnosticSubmissionById.cs`, `AiDiagnosticClient.cs`, `TuitionQuoteCalculator.cs`, `PracticeFlow2SchemaEnsurer.cs`, `ScheduleService.cs`, `AssignGroupWorksheetCommandHandler.cs`, `GetStudentMicroWorksheetsQueryHandler.cs`, `ClassesController.cs`, `MicroGroupDomainScopingTests.cs` | 🟢 Hoàn thành | 100% | Trả thêm `AccuracyPercentage`, `TotalQuestions`, `CorrectCount`, `SubjectName` thật từ bài làm vào `SkillPriors` (`0%`/`100%`), Việt hóa tên lớp fallback, hạ đơn giá buổi chữa đề chuẩn xuống `10.000 ₫` (`400.000 ₫` / `40` buổi trên Postgres + DDL) & tỷ lệ video record buổi đã qua xuống `20%` (`2.000 ₫/video`); hỗ trợ Bloom range khi giao phiếu nhóm, fix `ContentSettings:ServiceUrl` cổng `5249`, trả `AssignedWorksheetId` trên TKB & thêm `GET /api/practice/classes/student/{studentId}/micro-worksheets`; `75/75` tests pass, API build `0` lỗi |
+| 138 | **Bổ Sung `WrongOption` Cho Sổ Tay Lỗi Sai SM-2 & `PassageImageUrl` Thi Thử [05/12/2026]** | `IMistakeNotebookRepository.cs`, `MistakeNotebookRepository.cs`, `MistakeDtos.cs`, `GetMistakeNotebookQueryHandler.cs`, `StartMockExamDtos.cs`, `StartMockExamCommandHandler.cs` | 🟢 Hoàn thành | 100% | Ánh xạ `PassageImageUrl` cho phiên thi thử và truy vấn batch `SelectedOption` sai gần nhất từ `SubmissionAnswers` + `ExamSubmissions` trả vào `MistakeNotebookItemDto.WrongOption` |
+| 139 | **Core Flow 6 Thật (`95% SEM`, `0/1 Knapsack`, Quét 3 Cấp Định Lượng, Họp 3 Bên PostgreSQL), Đồng Bộ Role Phụ Huynh (`Parent`) & Polling Kích Hoạt PayOS (`Paid`/`PAID`) [05/12/2026]** | `RecalculatePredictionCommandHandler.cs`, `EarlyWarningTierEvaluator.cs`, `SystemAlert.cs`, `StudentAccessResolver.cs`, `GetParentDashboardQueryHandler.cs`, `PayOsPaymentService.cs`, `GetPaymentStatusQuery.cs`, `TuitionQuoteAndFlow2Tests.cs` | 🟢 Hoàn thành | 100% | `TargetScore` thật + `SEM` động + `0/1 Knapsack` (`1.0–2.5h`); quét 3 cấp (`60–79%`, `40–59%`, `< 40%`) + cờ thi thử; `SystemAlerts` 10 cột + `/escalate` & `/confirm-counseling`; sửa `?studentId=` cho Phụ huynh kèm `GetParentStudentsAsync` (`403` ngoài giám hộ); chuẩn hóa `PayOS` `PaymentLinkStatus` `.ToUpperInvariant()` + `SelectBestClassByKMeansAsync`/`SyncStudentTargetScoreAsync` khi polling kích hoạt; `83/83` tests pass, API build `0 Warning(s), 0 Error(s)` |
+| 140 | **Tối Ưu Tốc Độ Tải Lịch Ôn Tập SM-2 (`GetDailyReviewQueryHandler`) [05/12/2026]** | `GetDailyReviewQueryHandler.cs` | 🟢 Hoàn thành | 100% | Khử N+1 gRPC tuần tự bằng deduplicate `SkillId` + `Task.WhenAll` (`SemaphoreSlim(6)`) và tránh trùng biến thể trong cùng phiên ôn tập |
+| 141 | **Workflow 3 Cấp Báo Cáo Câu Trả Lời AI (`Student -> Teacher -> Manager`) [05/12/2026]** | `IAiTutorClient.cs`, `AiTutorClient.cs`, `AiTutorWorkflowService.cs`, `AiTutorController.cs`, `ClassEnrollmentRepository.cs`, `AiTutorWorkflowTests.cs` | 🟢 Hoàn thành | 100% | Forward `interaction_id` thật qua SSE, enrichment `StudentName`/`ClassId`/`ClassName`/`CampusId`, API `/teacher-handle`, `/manager-review` (`APPROVED`/`REJECTED`) & `/resolve` kèm RBAC; `87/87` tests pass, API build `0 Warning(s), 0 Error(s)` |
+
+## [08/12/2026] - Startup configuration acceptance
+
+Configuration is loaded before dependency registration. Local HTTP profile listens on port 5261; Content HTTP integration uses `ContentSettings.ServiceUrl`.
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| Configuration merge markers | Fixed | JSON loads; local settings retained and incoming ContentSettings included |
+| API build | Passed | 0 warnings, 0 errors with --no-restore -m:1 |
+| Startup and Swagger | Passed | HTTP 200 from localhost:5261/swagger/v1/swagger.json |
+| Repository merge | Pending | Existing unmerged Git index preserved; no staging or commit |
+| Business API integration | Not verified | Startup check only |
+
+## [08/12/2026] - Backend merge verification
+
+The existing service architecture and both branches' implementation changes are retained.
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| Conflict reconciliation | Complete | Documentation preserved from both branches; configuration remains valid |
+| API build | Passed | 0 warnings, 0 errors |
+| Unit tests | Passed | 87/87 |
+| External integration | Not verified | Build and unit tests only |

@@ -38,6 +38,7 @@ public class PracticeDbContext : DbContext
     public DbSet<CourseRegistration> CourseRegistrations => Set<CourseRegistration>();
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
+    public DbSet<ClassPromotionRecommendation> ClassPromotionRecommendations => Set<ClassPromotionRecommendation>();
 
     // Class Schedules, Sessions & Attendances (v_eval_practice)
     public DbSet<ClassSchedule> ClassSchedules => Set<ClassSchedule>();
@@ -658,6 +659,16 @@ public class PracticeDbContext : DbContext
             entity.Property(e => e.ResolutionNotes).HasColumnName("resolution_notes");
             entity.Property(e => e.ResolvedAt).HasColumnName("resolved_at");
             entity.Property(e => e.CreatedAt).HasColumnName("created_at");
+            entity.Property(e => e.EscalatedAt).HasColumnName("escalated_at");
+            entity.Property(e => e.EscalatedBy).HasColumnName("escalated_by");
+            entity.Property(e => e.EscalationNotes).HasColumnName("escalation_notes");
+            entity.Property(e => e.CounselingDate).HasColumnName("counseling_date");
+            entity.Property(e => e.CounselingFormat).HasColumnName("counseling_format").HasMaxLength(30);
+            entity.Property(e => e.CounselingLocation).HasColumnName("counseling_location");
+            entity.Property(e => e.ProposedTargetScore).HasColumnName("proposed_target_score");
+            entity.Property(e => e.CounselingStatus).HasColumnName("counseling_status").HasMaxLength(50);
+            entity.Property(e => e.ParentConfirmedAt).HasColumnName("parent_confirmed_at");
+            entity.Property(e => e.ParentNotes).HasColumnName("parent_notes");
         });
 
         // ==========================================
@@ -695,6 +706,11 @@ public class PracticeDbContext : DbContext
             entity.Property(e => e.PlanType).HasColumnName("plan_type").HasMaxLength(20).IsRequired();
             entity.Property(e => e.DurationWeeks).HasColumnName("duration_weeks").IsRequired();
             entity.Property(e => e.TuitionFee).HasColumnName("tuition_fee").HasColumnType("numeric(12,2)").IsRequired();
+            entity.Property(e => e.TotalSessions).HasColumnName("total_sessions").HasDefaultValue(40);
+            entity.Property(e => e.PricePerSession).HasColumnName("price_per_session").HasColumnType("numeric(12,2)").HasDefaultValue(10000m);
+            entity.Property(e => e.MaxEnrollmentProgressPct).HasColumnName("max_enrollment_progress_pct").HasColumnType("numeric(5,2)").HasDefaultValue(30.00m);
+            entity.Property(e => e.ExemptMasteryThreshold).HasColumnName("exempt_mastery_threshold").HasColumnType("numeric(5,2)").HasDefaultValue(0.85m);
+            entity.Property(e => e.ProgressOverridePct).HasColumnName("progress_override_pct").HasColumnType("numeric(5,2)");
             entity.Property(e => e.RetakePolicy).HasColumnName("retake_policy").HasMaxLength(20).IsRequired();
             entity.Property(e => e.RetakeFee).HasColumnName("retake_fee").HasColumnType("numeric(12,2)").IsRequired();
             entity.Property(e => e.MaxClassSize).HasColumnName("max_class_size").IsRequired();
@@ -715,6 +731,7 @@ public class PracticeDbContext : DbContext
             entity.Property(e => e.TermId).HasColumnName("term_id");
             entity.Property(e => e.PreviousRegistrationId).HasColumnName("previous_registration_id");
             entity.Property(e => e.AttemptNo).HasColumnName("attempt_no").IsRequired();
+            entity.Property(e => e.TargetScore).HasColumnName("target_score");
             entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(30).IsRequired();
             entity.Property(e => e.RegisteredAt).HasColumnName("registered_at");
             entity.Property(e => e.StartDate).HasColumnName("start_date");
@@ -750,6 +767,15 @@ public class PracticeDbContext : DbContext
             entity.Property(e => e.ParentId).HasColumnName("parent_id").IsRequired();
             entity.Property(e => e.PaymentType).HasColumnName("payment_type").HasMaxLength(20).IsRequired();
             entity.Property(e => e.Amount).HasColumnName("amount").HasColumnType("numeric(12,2)").IsRequired();
+            entity.Property(e => e.UnitPrice).HasColumnName("unit_price").HasColumnType("numeric(12,2)");
+            entity.Property(e => e.TotalSessions).HasColumnName("total_sessions");
+            entity.Property(e => e.CourseProgressPct).HasColumnName("course_progress_pct").HasColumnType("numeric(5,2)");
+            entity.Property(e => e.RemainingSessions).HasColumnName("remaining_sessions");
+            entity.Property(e => e.ExemptSessions).HasColumnName("exempt_sessions");
+            entity.Property(e => e.MakeupSessions).HasColumnName("makeup_sessions");
+            entity.Property(e => e.PayableSessions).HasColumnName("payable_sessions");
+            entity.Property(e => e.TargetScore).HasColumnName("target_score");
+            entity.Property(e => e.QuoteBreakdownJson).HasColumnName("quote_breakdown_json");
             entity.Property(e => e.Method).HasColumnName("method").HasMaxLength(30).IsRequired();
             entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(20).IsRequired();
             entity.Property(e => e.TransactionRef).HasColumnName("transaction_ref").HasMaxLength(100);
@@ -857,6 +883,42 @@ public class PracticeDbContext : DbContext
 
             entity.HasIndex(e => new { e.CampusId, e.CourseId, e.CohortYear })
                   .HasDatabaseName("idx_cohortoutcomesummaries_campus_course");
+        });
+
+        modelBuilder.Entity<ClassPromotionRecommendation>(entity =>
+        {
+            entity.ToTable("ClassPromotionRecommendations", "v_eval_practice");
+            entity.HasKey(e => e.RecommendationId);
+
+            entity.Property(e => e.RecommendationId).HasColumnName("recommendation_id");
+            entity.Property(e => e.StudentId).HasColumnName("student_id").IsRequired();
+            entity.Property(e => e.CurrentClassId).HasColumnName("current_class_id").IsRequired();
+            entity.Property(e => e.TargetClassId).HasColumnName("target_class_id");
+            entity.Property(e => e.DomainCode).HasColumnName("domain_code").HasMaxLength(50);
+            entity.Property(e => e.SourceSubmissionId).HasColumnName("source_submission_id");
+            entity.Property(e => e.MasteryScore).HasColumnName("mastery_score").IsRequired();
+            entity.Property(e => e.ThresholdScore).HasColumnName("threshold_score").HasDefaultValue(0.80);
+            entity.Property(e => e.Reason).HasColumnName("reason").IsRequired();
+            entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(30).HasDefaultValue("PENDING").IsRequired();
+            entity.Property(e => e.ReviewedBy).HasColumnName("reviewed_by");
+            entity.Property(e => e.ReviewedAt).HasColumnName("reviewed_at");
+            entity.Property(e => e.ReviewNotes).HasColumnName("review_notes");
+            entity.Property(e => e.CreatedAt).HasColumnName("created_at");
+
+            entity.HasOne(e => e.CurrentClass)
+                  .WithMany()
+                  .HasForeignKey(e => e.CurrentClassId)
+                  .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(e => e.TargetClass)
+                  .WithMany()
+                  .HasForeignKey(e => e.TargetClassId)
+                  .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasIndex(e => new { e.StudentId, e.Status })
+                  .HasDatabaseName("idx_classpromotionrecommendations_student_status");
+            entity.HasIndex(e => new { e.CurrentClassId, e.Status })
+                  .HasDatabaseName("idx_classpromotionrecommendations_class_status");
         });
     }
 }

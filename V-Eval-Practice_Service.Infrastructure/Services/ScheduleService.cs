@@ -147,6 +147,7 @@ public class ScheduleService : IScheduleService
         bool? isActive = null,
         CancellationToken ct = default)
     {
+        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
         var query = _context.Courses.AsNoTracking().AsQueryable();
 
         if (campusId.HasValue && campusId.Value != Guid.Empty)
@@ -182,7 +183,12 @@ public class ScheduleService : IScheduleService
             MaxClassSize: c.MaxClassSize,
             IsActive: c.IsActive,
             TotalClassesCount: classCounts.GetValueOrDefault(c.CourseId, 0),
-            CreatedAt: c.CreatedAt
+            CreatedAt: c.CreatedAt,
+            TotalSessions: c.TotalSessions > 0 ? c.TotalSessions : 40,
+            PricePerSession: c.PricePerSession > 0 ? c.PricePerSession : (c.TotalSessions > 0 ? Math.Round(c.TuitionFee / c.TotalSessions, 0) : 10000m),
+            MaxEnrollmentProgressPct: c.MaxEnrollmentProgressPct > 0 ? c.MaxEnrollmentProgressPct : 30.00m,
+            ExemptMasteryThreshold: c.ExemptMasteryThreshold > 0 ? c.ExemptMasteryThreshold : 0.85m,
+            ProgressOverridePct: c.ProgressOverridePct
         )).ToList();
 
         return Result.Success<IReadOnlyList<CourseSummaryDto>>(dtos);
@@ -198,6 +204,7 @@ public class ScheduleService : IScheduleService
                 Error.Validation("Schedule.InvalidCourse", "Mã khóa học (Code) và tên khóa học (Name) không được để trống."));
         }
 
+        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
         var normalizedCode = request.Code.Trim().ToUpperInvariant();
         var exists = await _context.Courses.AnyAsync(c => c.Code == normalizedCode, ct);
         if (exists)
@@ -205,6 +212,14 @@ public class ScheduleService : IScheduleService
             return Result.Failure<CourseSummaryDto>(
                 Error.Conflict("Schedule.DuplicateCourseCode", $"Mã khóa học '{normalizedCode}' đã tồn tại."));
         }
+
+        int resolvedSessions = request.TotalSessions > 0 ? request.TotalSessions : 40;
+        decimal resolvedPricePerSession = request.PricePerSession.HasValue && request.PricePerSession.Value > 0
+            ? request.PricePerSession.Value
+            : (request.TuitionFee > 0 ? Math.Round(request.TuitionFee / resolvedSessions, 0) : 10000m);
+        decimal resolvedTuition = request.PricePerSession.HasValue && request.PricePerSession.Value > 0
+            ? resolvedSessions * resolvedPricePerSession
+            : (request.TuitionFee >= 0 ? request.TuitionFee : resolvedSessions * resolvedPricePerSession);
 
         var course = new Course
         {
@@ -214,7 +229,12 @@ public class ScheduleService : IScheduleService
             Name = request.Name.Trim(),
             PlanType = string.IsNullOrWhiteSpace(request.PlanType) ? "STANDARD" : request.PlanType.Trim().ToUpperInvariant(),
             DurationWeeks = request.DurationWeeks <= 0 ? 12 : request.DurationWeeks,
-            TuitionFee = request.TuitionFee < 0 ? 0 : request.TuitionFee,
+            TuitionFee = resolvedTuition,
+            TotalSessions = resolvedSessions,
+            PricePerSession = resolvedPricePerSession,
+            MaxEnrollmentProgressPct = request.MaxEnrollmentProgressPct > 0 ? request.MaxEnrollmentProgressPct : 30.00m,
+            ExemptMasteryThreshold = request.ExemptMasteryThreshold is > 0m and <= 1m ? request.ExemptMasteryThreshold : 0.85m,
+            ProgressOverridePct = request.ProgressOverridePct.HasValue ? Math.Clamp(request.ProgressOverridePct.Value, 0m, 100m) : null,
             RetakePolicy = string.IsNullOrWhiteSpace(request.RetakePolicy) ? "FREE_1X" : request.RetakePolicy.Trim().ToUpperInvariant(),
             RetakeFee = request.RetakeFee < 0 ? 0 : request.RetakeFee,
             MaxClassSize = request.MaxClassSize <= 0 ? 20 : request.MaxClassSize,
@@ -238,7 +258,12 @@ public class ScheduleService : IScheduleService
             MaxClassSize: course.MaxClassSize,
             IsActive: course.IsActive,
             TotalClassesCount: 0,
-            CreatedAt: course.CreatedAt
+            CreatedAt: course.CreatedAt,
+            TotalSessions: course.TotalSessions,
+            PricePerSession: course.PricePerSession,
+            MaxEnrollmentProgressPct: course.MaxEnrollmentProgressPct,
+            ExemptMasteryThreshold: course.ExemptMasteryThreshold,
+            ProgressOverridePct: course.ProgressOverridePct
         ));
     }
 
@@ -247,6 +272,7 @@ public class ScheduleService : IScheduleService
         UpdateCourseRequestDto request,
         CancellationToken ct = default)
     {
+        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
         var course = await _context.Courses.FirstOrDefaultAsync(c => c.CourseId == courseId, ct);
         if (course == null)
         {
@@ -284,9 +310,46 @@ public class ScheduleService : IScheduleService
             course.DurationWeeks = request.DurationWeeks.Value;
         }
 
+        if (request.TotalSessions.HasValue && request.TotalSessions.Value > 0)
+        {
+            course.TotalSessions = request.TotalSessions.Value;
+        }
+
+        if (request.PricePerSession.HasValue && request.PricePerSession.Value > 0)
+        {
+            course.PricePerSession = request.PricePerSession.Value;
+        }
+
         if (request.TuitionFee.HasValue && request.TuitionFee.Value >= 0)
         {
             course.TuitionFee = request.TuitionFee.Value;
+            if (!request.PricePerSession.HasValue && course.TotalSessions > 0)
+            {
+                course.PricePerSession = Math.Round(course.TuitionFee / course.TotalSessions, 0);
+            }
+        }
+        else if (request.TotalSessions.HasValue || request.PricePerSession.HasValue)
+        {
+            course.TuitionFee = course.TotalSessions * course.PricePerSession;
+        }
+
+        if (request.MaxEnrollmentProgressPct.HasValue && request.MaxEnrollmentProgressPct.Value > 0)
+        {
+            course.MaxEnrollmentProgressPct = Math.Clamp(request.MaxEnrollmentProgressPct.Value, 1m, 100m);
+        }
+
+        if (request.ExemptMasteryThreshold.HasValue && request.ExemptMasteryThreshold.Value is > 0m and <= 1m)
+        {
+            course.ExemptMasteryThreshold = request.ExemptMasteryThreshold.Value;
+        }
+
+        if (request.ClearProgressOverride)
+        {
+            course.ProgressOverridePct = null;
+        }
+        else if (request.ProgressOverridePct.HasValue)
+        {
+            course.ProgressOverridePct = Math.Clamp(request.ProgressOverridePct.Value, 0m, 100m);
         }
 
         if (request.MaxClassSize.HasValue && request.MaxClassSize.Value > 0)
@@ -316,7 +379,12 @@ public class ScheduleService : IScheduleService
             MaxClassSize: course.MaxClassSize,
             IsActive: course.IsActive,
             TotalClassesCount: classCount,
-            CreatedAt: course.CreatedAt
+            CreatedAt: course.CreatedAt,
+            TotalSessions: course.TotalSessions,
+            PricePerSession: course.PricePerSession,
+            MaxEnrollmentProgressPct: course.MaxEnrollmentProgressPct,
+            ExemptMasteryThreshold: course.ExemptMasteryThreshold,
+            ProgressOverridePct: course.ProgressOverridePct
         ));
     }
 
@@ -324,6 +392,7 @@ public class ScheduleService : IScheduleService
         Guid courseId,
         CancellationToken ct = default)
     {
+        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
         var course = await _context.Courses.FirstOrDefaultAsync(c => c.CourseId == courseId, ct);
         if (course == null)
         {
@@ -1570,7 +1639,10 @@ public class ScheduleService : IScheduleService
                     CheckInAt: att?.CheckInAt,
                     AttendanceNote: att?.Note,
                     MicroGroupName: microGroup?.GroupName,
-                    AssignedWorksheetTitle: microGroup?.AssignedWorksheetTitle ?? microGroup?.RecommendedWorksheetTitle
+                    AssignedWorksheetTitle: microGroup?.AssignedWorksheetTitle ?? microGroup?.RecommendedWorksheetTitle,
+                    AssignedWorksheetId: microGroup?.AssignedWorksheetId,
+                    WorksheetAssignedAt: microGroup?.WorksheetAssignedAt,
+                    GroupFocus: microGroup?.FocusArea
                 ));
             }
         }

@@ -60,6 +60,20 @@ public class GetMistakeNotebookQueryHandler : IRequestHandler<GetMistakeNotebook
             _logger.LogWarning(ex, "Không thể lấy SkillTree khi duyệt Sổ tay lỗi sai.");
         }
 
+        var wrongOptionsMap = new Dictionary<Guid, string?>();
+        try
+        {
+            var qIds = items.Select(m => m.QuestionId).Distinct().ToList();
+            wrongOptionsMap = await _mistakeNotebookRepository.GetLatestWrongOptionsByQuestionIdsAsync(
+                request.StudentId,
+                qIds,
+                ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Không thể tra cứu đáp án đã chọn sai từ SubmissionAnswers.");
+        }
+
         var dtoList = items.Select(m => new MistakeNotebookItemDto(
             m.Id,
             m.StudentId,
@@ -77,7 +91,8 @@ public class GetMistakeNotebookQueryHandler : IRequestHandler<GetMistakeNotebook
             m.IsMastered,
             m.LastReviewedAt,
             m.CreatedAt,
-            m.UpdatedAt
+            m.UpdatedAt,
+            WrongOption: wrongOptionsMap.TryGetValue(m.QuestionId, out var wOpt) ? wOpt : null
         )).ToList();
 
         int masteredCount = items.Count(i => i.IsMastered);

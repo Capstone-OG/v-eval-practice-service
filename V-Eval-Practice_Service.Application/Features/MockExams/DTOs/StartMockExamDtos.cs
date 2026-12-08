@@ -21,7 +21,8 @@ public record MockExamQuestionDto(
     Guid SkillId,
     string SkillName,
     string PassageTitle = "",
-    string PassageContent = ""
+    string PassageContent = "",
+    string PassageImageUrl = ""
 );
 
 public record StartMockExamResponseDto(

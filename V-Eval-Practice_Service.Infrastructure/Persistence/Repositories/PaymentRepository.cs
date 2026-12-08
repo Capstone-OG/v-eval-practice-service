@@ -30,6 +30,7 @@ public class PaymentRepository : IPaymentRepository
 
     public async Task<Payment?> GetByOrderCodeAsync(long orderCode, CancellationToken ct = default)
     {
+        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
         return await _context.Payments
             .Include(p => p.Registration)
             .FirstOrDefaultAsync(p => p.OrderCode == orderCode, ct);
@@ -45,6 +46,7 @@ public class PaymentRepository : IPaymentRepository
 
     public async Task<Course?> GetCourseByIdAsync(Guid courseId, CancellationToken ct = default)
     {
+        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
         return await _context.Courses.FirstOrDefaultAsync(c => c.CourseId == courseId, ct);
     }
 
@@ -128,6 +130,7 @@ public class PaymentRepository : IPaymentRepository
 
     public async Task<IReadOnlyList<Payment>> GetPaymentsByStudentIdAsync(Guid studentId, CancellationToken ct = default)
     {
+        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
         return await _context.Payments
             .Include(p => p.Registration)
                 .ThenInclude(r => r!.Course)

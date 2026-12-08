@@ -32,7 +32,12 @@ public class PredictionsController : ApiControllerBase
     [ProducesResponseType(typeof(Result<MyForecastResponseDto>), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetMyForecast([FromQuery] Guid? studentId = null)
     {
-        Guid effectiveStudentId = ResolveUserId(studentId);
+        var (isAuthorized, effectiveStudentId) = await ResolveTargetStudentIdAsync(studentId, HttpContext.RequestAborted);
+        if (!isAuthorized)
+        {
+            return HandleResult(Result<MyForecastResponseDto>.Failure(
+                Error.Forbidden("Auth.StudentAccessDenied", "Bạn không có quyền xem dự báo điểm của học sinh này.")));
+        }
 
         if (effectiveStudentId == Guid.Empty)
         {
@@ -63,7 +68,12 @@ public class PredictionsController : ApiControllerBase
         [FromRoute] string patternId,
         [FromQuery] Guid? studentId = null)
     {
-        Guid effectiveStudentId = ResolveUserId(studentId);
+        var (isAuthorized, effectiveStudentId) = await ResolveTargetStudentIdAsync(studentId, HttpContext.RequestAborted);
+        if (!isAuthorized)
+        {
+            return HandleResult(Result<PrescriptionSessionResponseDto>.Failure(
+                Error.Forbidden("Auth.StudentAccessDenied", "Bạn không có quyền xem toa bài tập của học sinh này.")));
+        }
 
         if (effectiveStudentId == Guid.Empty)
         {

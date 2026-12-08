@@ -20,6 +20,7 @@ namespace V_Eval_Practice_Service.Infrastructure.HttpClients;
 /// </summary>
 public class AiTutorClient : IAiTutorClient
 {
+    public const string InteractionIdMarker = "\u0000__INTERACTION_ID__:";
     private readonly HttpClient _httpClient;
     private readonly string _serviceUrl;
     private readonly ILogger<AiTutorClient> _logger;
@@ -104,6 +105,7 @@ public class AiTutorClient : IAiTutorClient
                         }
 
                         string? parsedToken = null;
+                        string? parsedInteractionId = null;
                         bool isDoneEvent = false;
 
                         try
@@ -112,6 +114,11 @@ public class AiTutorClient : IAiTutorClient
                             var root = doc.RootElement;
                             if (root.ValueKind == JsonValueKind.Object)
                             {
+                                if (root.TryGetProperty("interaction_id", out var iidProp) && iidProp.ValueKind == JsonValueKind.String)
+                                {
+                                    parsedInteractionId = iidProp.GetString();
+                                }
+
                                 if (root.TryGetProperty("type", out var typeProp))
                                 {
                                     string? type = typeProp.GetString();
@@ -137,6 +144,11 @@ public class AiTutorClient : IAiTutorClient
                         catch (JsonException)
                         {
                             parsedToken = dataContent;
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(parsedInteractionId))
+                        {
+                            await channel.Writer.WriteAsync($"{InteractionIdMarker}{parsedInteractionId}", cancellationToken);
                         }
 
                         if (isDoneEvent)
@@ -311,12 +323,79 @@ public class AiTutorClient : IAiTutorClient
             _logger.LogError(ex, "Lỗi khi gọi API báo cáo tương tác {Endpoint}", endpoint);
         }
 
-        return new ReportInteractionResponseDto(
-            Id: interactionId.ToString(),
-            StudentReported: true,
-            MentorResolution: $"REPORTED_LOCALLY: {reason}",
-            Message: "Báo cáo của học sinh đã được ghi nhận vào hệ thống."
-        );
+        return null;
+    }
+
+    public async Task<InteractionWorkflowResponseDto?> TeacherHandleInteractionAsync(
+        Guid interactionId,
+        TeacherHandleInteractionRequestPayload payload,
+        CancellationToken cancellationToken = default)
+    {
+        string endpoint = $"{_serviceUrl}/api/v1/socratic/interactions/{interactionId}/teacher-handle";
+        _logger.LogInformation("Giáo viên gửi xử lý báo cáo AI tới {Endpoint}", endpoint);
+        try
+        {
+            var response = await _httpClient.PostAsJsonAsync(endpoint, payload, JsonOptions, cancellationToken);
+            if (response.IsSuccessStatusCode)
+            {
+                return await response.Content.ReadFromJsonAsync<InteractionWorkflowResponseDto>(JsonOptions, cancellationToken);
+            }
+            var err = await response.Content.ReadAsStringAsync(cancellationToken);
+            _logger.LogWarning("Teacher handle thất bại {StatusCode}: {Error}", response.StatusCode, err);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Lỗi khi gọi teacher-handle {Endpoint}", endpoint);
+        }
+        return null;
+    }
+
+    public async Task<InteractionWorkflowResponseDto?> ManagerReviewInteractionAsync(
+        Guid interactionId,
+        ManagerReviewInteractionRequestPayload payload,
+        CancellationToken cancellationToken = default)
+    {
+        string endpoint = $"{_serviceUrl}/api/v1/socratic/interactions/{interactionId}/manager-review";
+        _logger.LogInformation("Manager duyệt báo cáo AI tới {Endpoint}", endpoint);
+        try
+        {
+            var response = await _httpClient.PostAsJsonAsync(endpoint, payload, JsonOptions, cancellationToken);
+            if (response.IsSuccessStatusCode)
+            {
+                return await response.Content.ReadFromJsonAsync<InteractionWorkflowResponseDto>(JsonOptions, cancellationToken);
+            }
+            var err = await response.Content.ReadAsStringAsync(cancellationToken);
+            _logger.LogWarning("Manager review thất bại {StatusCode}: {Error}", response.StatusCode, err);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Lỗi khi gọi manager-review {Endpoint}", endpoint);
+        }
+        return null;
+    }
+
+    public async Task<InteractionWorkflowResponseDto?> ResolveInteractionAsync(
+        Guid interactionId,
+        ResolveInteractionRequestPayload payload,
+        CancellationToken cancellationToken = default)
+    {
+        string endpoint = $"{_serviceUrl}/api/v1/socratic/interactions/{interactionId}/resolve";
+        _logger.LogInformation("Đóng/xác nhận báo cáo AI tới {Endpoint}", endpoint);
+        try
+        {
+            var response = await _httpClient.PostAsJsonAsync(endpoint, payload, JsonOptions, cancellationToken);
+            if (response.IsSuccessStatusCode)
+            {
+                return await response.Content.ReadFromJsonAsync<InteractionWorkflowResponseDto>(JsonOptions, cancellationToken);
+            }
+            var err = await response.Content.ReadAsStringAsync(cancellationToken);
+            _logger.LogWarning("Resolve interaction thất bại {StatusCode}: {Error}", response.StatusCode, err);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Lỗi khi gọi resolve {Endpoint}", endpoint);
+        }
+        return null;
     }
 
     /// <summary>

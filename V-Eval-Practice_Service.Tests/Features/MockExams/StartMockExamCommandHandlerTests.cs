@@ -18,9 +18,10 @@ public class StartMockExamCommandHandlerTests
 {
     private readonly Mock<IMockExamRepository> _repoMock = new();
     private readonly Mock<IContentGrpcClient> _grpcMock = new();
+    private readonly Mock<IClassEnrollmentRepository> _enrollmentRepoMock = new();
 
     private StartMockExamCommandHandler CreateHandler() =>
-        new(_repoMock.Object, _grpcMock.Object, NullLogger<StartMockExamCommandHandler>.Instance);
+        new(_repoMock.Object, _grpcMock.Object, _enrollmentRepoMock.Object, NullLogger<StartMockExamCommandHandler>.Instance);
 
     [Fact]
     public async Task Handle_WhenContentReturns120Questions_PreservesAll120WithDurationAndPassages()
@@ -118,5 +119,33 @@ public class StartMockExamCommandHandlerTests
         result.IsFailure.Should().BeTrue();
         result.Error.Code.Should().Be("MockExam.ContentServiceUnavailable");
         _repoMock.Verify(r => r.AddAsync(It.IsAny<ExamSubmission>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Handle_WhenStudentIsEnrolledInClass_AssignsEnrolledClassIdOnSubmission()
+    {
+        var examId = Guid.NewGuid();
+        var studentId = Guid.NewGuid();
+        var classId = Guid.NewGuid();
+        var questions = new List<MilestoneQuizQuestionDto>
+        {
+            new(Guid.NewGuid(), 1, "Câu 1",
+                new List<MilestoneQuizQuestionOptionDto> { new("A", "1"), new("B", "2"), new("C", "3"), new("D", "4") },
+                2, Guid.NewGuid(), "Kỹ năng")
+        };
+
+        _repoMock.Setup(r => r.GetActiveSubmissionAsync(studentId, examId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ExamSubmission?)null);
+        _grpcMock.Setup(g => g.GetMilestoneQuizReadOnlyAsync(Guid.Empty, examId, 120, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MilestoneQuizResultDto(examId, "Đề V-ACT", 150, 1, questions));
+        _enrollmentRepoMock.Setup(e => e.GetEnrollmentByStudentIdAsync(studentId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ClassEnrollment { EnrollmentId = Guid.NewGuid(), ClassId = classId, StudentId = studentId, Status = "ENROLLED" });
+
+        var result = await CreateHandler().Handle(new StartMockExamCommand(examId, studentId), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        _repoMock.Verify(
+            r => r.AddAsync(It.Is<ExamSubmission>(s => s.EnrolledClassId == classId), It.IsAny<CancellationToken>()),
+            Times.Once);
     }
 }
