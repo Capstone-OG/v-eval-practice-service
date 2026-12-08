@@ -84,6 +84,7 @@ public class GetDiagnosticSubmissionByIdHandler
                     CorrectOption = key?.CorrectOption ?? string.Empty,
                     IsCorrect = a.IsCorrect,
                     TimeSpentSeconds = a.TimeSpentSeconds,
+                    IsRapidGuess = DiagnosticRapidGuessRules.IsRapidGuess(a.SelectedOption, a.TimeSpentSeconds),
                     SkillId = key?.SkillId ?? string.Empty,
                     SkillName = key?.SkillName ?? string.Empty,
                     DomainId = key?.DomainId ?? string.Empty,
@@ -104,32 +105,8 @@ public class GetDiagnosticSubmissionByIdHandler
             .ToList();
 
         // Phân tích Kỹ năng & Môn học
-        var skillBreakdowns = questionResults
-            .Where(q => !string.IsNullOrEmpty(q.SkillId))
-            .GroupBy(q => q.SkillId)
-            .Select(g =>
-            {
-                var first = g.First();
-                int count = g.Count();
-                int correct = g.Count(x => x.IsCorrect);
-                double pct = Math.Round((correct / (double)count) * 100, 2);
-                return new SkillDiagnosticDto
-                {
-                    SkillId = g.Key,
-                    SkillName = first.SkillName,
-                    DomainId = first.DomainId,
-                    DomainName = first.DomainName,
-                    DomainCode = first.DomainCode,
-                    SubjectName = first.SubjectName,
-                    ChapterName = first.ChapterName,
-                    LessonName = first.LessonName,
-                    TotalQuestions = count,
-                    CorrectCount = correct,
-                    AccuracyPercentage = pct,
-                    IsWeak = pct < 60.0
-                };
-            })
-            .ToList();
+        var effectiveSkillRates = DiagnosticRapidGuessRules.BuildEffectiveSkillRates(questionResults);
+        var skillBreakdowns = DiagnosticRapidGuessRules.BuildSkillBreakdowns(questionResults, includeEmptySkillAsDefault: false);
 
         var subjectBreakdowns = questionResults
             .GroupBy(q => !string.IsNullOrWhiteSpace(q.SubjectName) ? q.SubjectName : GetDefaultDomainName(q.DomainCode))
@@ -200,7 +177,7 @@ public class GetDiagnosticSubmissionByIdHandler
 
         // Xây dựng RadarChart và SkillPriors đầy đủ cho màn hình Lịch sử bài làm
         var radarChart = BuildRadarChart(questionResults, accuracy);
-        var skillPriors = BuildSkillPriors(skillBreakdowns, submission.Theta0 ?? 0.0);
+        var skillPriors = BuildSkillPriors(skillBreakdowns, submission.Theta0 ?? 0.0, effectiveSkillRates);
 
         var dto = new SubmitDiagnosticResponseDto
         {
@@ -214,6 +191,7 @@ public class GetDiagnosticSubmissionByIdHandler
             TotalQuestions = submission.TotalQuestions,
             AccuracyPercentage = accuracy,
             TotalTimeSpentSeconds = submission.TotalTimeSpentSeconds,
+            RapidGuessCount = questionResults.Count(q => q.IsRapidGuess),
             StartedAt = submission.StartedAt,
             CompletedAt = submission.CompletedAt,
             SkillBreakdowns = skillBreakdowns,
@@ -262,7 +240,8 @@ public class GetDiagnosticSubmissionByIdHandler
 
     public static List<DiagnosticSkillPriorDto> BuildSkillPriors(
         IReadOnlyList<SkillDiagnosticDto> skillBreakdowns,
-        double fallbackTheta0 = 0.0)
+        double fallbackTheta0 = 0.0,
+        IReadOnlyDictionary<string, double>? effectiveSkillRates = null)
     {
         if (skillBreakdowns.Count == 0)
         {
@@ -271,7 +250,10 @@ public class GetDiagnosticSubmissionByIdHandler
 
         return skillBreakdowns.Select(sb =>
         {
-            double pl0 = Math.Round(Math.Clamp(sb.AccuracyPercentage / 100.0, 0.05, 0.98), 4);
+            double rawRate = effectiveSkillRates != null && effectiveSkillRates.TryGetValue(sb.SkillId, out var effRate)
+                ? effRate
+                : sb.AccuracyPercentage / 100.0;
+            double pl0 = Math.Round(Math.Clamp(rawRate, 0.05, 0.98), 4);
             double thetaSkill = Math.Round(Math.Log(pl0 / (1.0 - pl0)), 2);
             string domCode = NormalizeDomainCode(sb.DomainId, sb.DomainName);
             return new DiagnosticSkillPriorDto

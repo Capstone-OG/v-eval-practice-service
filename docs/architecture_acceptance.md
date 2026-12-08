@@ -1494,3 +1494,14 @@
 - **RBAC Proxies for Exemplar Override & Novel Trap Mutations (`IAiTutorClient.cs`, `AiTutorClient.cs`, `AiTutorWorkflowService.cs`, `AiTutorController.cs`)**:
   - Added `POST /api/practice/ai-tutor/interactions/{interactionId:guid}/override-exemplar` and `POST .../add-trap` guarded by `caller.HasElevatedRole` (`403 Forbidden` otherwise) and input validation (`SubmitOverrideExemplarAsync`, `SubmitAddNewTrapAsync`) so Knowledge Graph writes route through authenticated Practice Service RBAC.
 - **Verification (`AiTutorWorkflowTests.cs`)**: `dotnet test --nologo` passed **97/97** tests (`0` failed, `0` skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` succeeded with **0 errors** (1 pre-existing CS8601 warning in `GetPrescriptionSessionQueryHandler.cs`).
+
+---
+
+## [08/12/2026] - Backend 5-Second Rapid-Guess Constraint Alignment for Diagnostic Submissions
+
+- **Shared Rapid-Guess Rule & DTO Telemetry (`DiagnosticRapidGuessRules.cs`, `DiagnosticSubmissionDtos.cs`)**:
+  - Added `DiagnosticRapidGuessRules` (`RapidGuessThresholdSeconds = 5`, `RapidGuessCorrectWeight = 0.25`) marking `IsRapidGuess = true` only when an option was selected in `< 5` seconds (preserving `IsRapidGuess = false` for unanswered/timed-out `0s` items), and unified `BuildSkillBreakdowns` across submission and query handlers.
+  - Added `QuestionResultDto.IsRapidGuess`, `SkillDiagnosticDto.RapidGuessCount`, `SubmitDiagnosticResponseDto.RapidGuessCount`, and `DiagnosticSubmissionSummaryDto.RapidGuessCount`.
+- **Mastery, Heatmap & Fallback Synchronization (`SubmitDiagnosticCommandHandler.cs`, `GetDiagnosticSubmissionById.cs`, `GetDiagnosticSubmissionsByStudent.cs`)**:
+  - Updated skill prior overrides (`LearningProfiles`), `ClassSkillHeatmaps`, `IsWeak` classification (`effectivePct < 60%`), `SkillPriors` reconstruction, and AI-offline `fallbackTheta0` calculation to weight rapid-guess correct answers at `0.25` instead of `1.00`, preventing rapid-guessed answers from inflating mastery or overriding the AI Engine's `a = 0.1` discount. Added a rapid-guess notice to `AiCommentary` whenever `RapidGuessCount > 0`.
+- **Verification (`DiagnosticRapidGuessTests.cs`)**: Added 8 unit test cases verifying the 5-second rule across `IsRapidGuess`, `SubmitDiagnosticCommandHandler`, and `GetDiagnosticSubmissionByIdHandler`; `dotnet test --no-restore --nologo` passed **105/105** tests (`0` failed, `0` skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` to a scratch output path (default `bin` locked by running PID `13188`) succeeded with **0 errors** (1 pre-existing CS8601 warning in `GetPrescriptionSessionQueryHandler.cs`).

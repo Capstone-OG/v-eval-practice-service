@@ -1,5 +1,18 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - PRACTICE SERVICE
 
+## [08/12/2026] - Ràng Buộc Phạt Khoanh Vội `< 5s` Ở Backend Chẩn Đoán Đầu Vào (`Phương Án A`)
+
+- **Chuẩn Hóa Quy Tắc Phạt `< 5s` Dùng Chung ([`DiagnosticRapidGuessRules.cs`](../V-Eval-Practice_Service.Application/Features/DiagnosticSubmissions/DiagnosticRapidGuessRules.cs), [`DiagnosticSubmissionDtos.cs`](../V-Eval-Practice_Service.Application/Features/DiagnosticSubmissions/DTOs/DiagnosticSubmissionDtos.cs))**:
+  - Định nghĩa `RapidGuessThresholdSeconds = 5` và `RapidGuessCorrectWeight = 0.25`: chỉ gắn cờ `IsRapidGuess = true` khi học sinh **có chọn đáp án** (`!string.IsNullOrWhiteSpace(SelectedOption)`) nhưng thời gian làm `< 5` giây (không phạt oan các câu bỏ trống/hết giờ `0s`).
+  - Mở rộng `QuestionResultDto.IsRapidGuess`, `SkillDiagnosticDto.RapidGuessCount`, `SubmitDiagnosticResponseDto.RapidGuessCount` và `DiagnosticSubmissionSummaryDto.RapidGuessCount`, đồng thời gộp logic `BuildSkillBreakdowns` về một hàm dùng chung.
+- **Đồng Bộ Giảm Trọng Số Kỹ Năng, Heatmap & Fallback `Theta0` ([`SubmitDiagnosticCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/DiagnosticSubmissions/Commands/SubmitDiagnostic/SubmitDiagnosticCommandHandler.cs), [`GetDiagnosticSubmissionById.cs`](../V-Eval-Practice_Service.Application/Features/DiagnosticSubmissions/Queries/GetDiagnosticSubmissionById/GetDiagnosticSubmissionById.cs), [`GetDiagnosticSubmissionsByStudent.cs`](../V-Eval-Practice_Service.Application/Features/DiagnosticSubmissions/Queries/GetDiagnosticSubmissionsByStudent/GetDiagnosticSubmissionsByStudent.cs))**:
+  - Sửa bước cập nhật `LearningProfiles`, `ClassSkillHeatmaps`, `IsWeak` và `SkillPriors`: câu làm đúng trong `< 5s` chỉ nhận trọng số `0.25` thay vì `1.00`, tránh việc ghi đè ngược `P(L0)` từ AI Engine và ngăn câu khoanh bừa đạt ngưỡng `MASTERED`.
+  - Cập nhật `fallbackTheta0` khi AI Engine gián đoạn sử dụng `ComputeEffectiveCorrectRatio` và bổ sung cảnh báo trong `AiCommentary` khi phát hiện `RapidGuessCount > 0`.
+- **Kiểm Thử ([`DiagnosticRapidGuessTests.cs`](../V-Eval-Practice_Service.Tests/Features/DiagnosticSubmissions/DiagnosticRapidGuessTests.cs))**:
+  - Bổ sung unit test cho `IsRapidGuess`, `SubmitDiagnosticCommandHandler` và `GetDiagnosticSubmissionByIdHandler`; `dotnet test` đạt **105/105 Passed** (`0` Failed, `0` Skipped), `dotnet build V-Eval-Practice_Service.API.csproj` (out-of-place scratch dir vì `V-Eval-Practice_Service.API` PID `13188` đang chạy khóa bin) đạt **0 Error(s)** (1 warning `CS8601` có sẵn tại `GetPrescriptionSessionQueryHandler.cs`).
+
+---
+
 ## [07/12/2026] - Chặn Lộ Chat Riêng Tư Cho Giáo Viên & Bổ Sung RBAC Proxy Knowledge Graph (`LOG-03`)
 
 - **Bảo Vệ Dữ Liệu Tương Tác Gia Sư AI ([`AiTutorController.cs`](../V-Eval-Practice_Service.API/Controllers/AiTutorController.cs), [`AiTutorWorkflowService.cs`](../V-Eval-Practice_Service.Application/Features/AiTutor/AiTutorWorkflowService.cs))**:

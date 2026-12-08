@@ -30,6 +30,7 @@ public class SkillDiagnosticDto
     public string LessonName { get; set; } = string.Empty;
     public int TotalQuestions { get; set; }
     public int CorrectCount { get; set; }
+    public int RapidGuessCount { get; set; }
     public double AccuracyPercentage { get; set; }
     public bool IsWeak { get; set; }
 }
@@ -41,6 +42,7 @@ public class SubjectDiagnosticDto
     public string DomainName { get; set; } = string.Empty;
     public int TotalQuestions { get; set; }
     public int CorrectCount { get; set; }
+    public int RapidGuessCount { get; set; }
     public double AccuracyPercentage { get; set; }
     public bool IsWeak { get; set; }
 }
@@ -52,6 +54,7 @@ public class WeakSkillDto
     public string DomainName { get; set; } = string.Empty;
     public int TotalQuestions { get; set; }
     public int CorrectCount { get; set; }
+    public int RapidGuessCount { get; set; }
     public double AccuracyPercentage { get; set; }
 }
 
@@ -61,6 +64,7 @@ public class DifficultyBreakdownDto
     public string LevelName { get; set; } = string.Empty;
     public int TotalQuestions { get; set; }
     public int CorrectCount { get; set; }
+    public int RapidGuessCount { get; set; }
     public double AccuracyPercentage { get; set; }
 }
 
@@ -72,6 +76,7 @@ public class QuestionResultDto
     public string CorrectOption { get; set; } = string.Empty;
     public bool IsCorrect { get; set; }
     public int TimeSpentSeconds { get; set; }
+    public bool IsRapidGuess { get; set; }
     public string SkillId { get; set; } = string.Empty;
     public string SkillName { get; set; } = string.Empty;
     public string DomainId { get; set; } = string.Empty;
@@ -100,6 +105,7 @@ public class SubmitDiagnosticResponseDto
     public int TotalQuestions { get; set; }
     public double AccuracyPercentage { get; set; }
     public int TotalTimeSpentSeconds { get; set; }
+    public int RapidGuessCount { get; set; }
     public DateTime StartedAt { get; set; }
     public DateTime CompletedAt { get; set; }
 
@@ -165,6 +171,7 @@ public class DiagnosticSubmissionSummaryDto
     public int TotalQuestions { get; set; }
     public double AccuracyPercentage { get; set; }
     public int TotalTimeSpentSeconds { get; set; }
+    public int RapidGuessCount { get; set; }
     public double Theta0 { get; set; }
     public string PlacementClass { get; set; } = "ACCELERATION";
     public DateTime StartedAt { get; set; }
