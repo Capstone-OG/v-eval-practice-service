@@ -21,6 +21,7 @@ public class GetClassMicroGroupsQueryHandler : IRequestHandler<GetClassMicroGrou
     private readonly IIdentityGrpcClient _identityGrpcClient;
     private readonly IContentGrpcClient _contentGrpcClient;
     private readonly ILearningProfileRepository _learningProfileRepository;
+    private readonly IClassHeatmapRepository? _classHeatmapRepository;
     private readonly ILogger<GetClassMicroGroupsQueryHandler> _logger;
 
     public GetClassMicroGroupsQueryHandler(
@@ -29,7 +30,8 @@ public class GetClassMicroGroupsQueryHandler : IRequestHandler<GetClassMicroGrou
         IIdentityGrpcClient identityGrpcClient,
         IContentGrpcClient contentGrpcClient,
         ILearningProfileRepository learningProfileRepository,
-        ILogger<GetClassMicroGroupsQueryHandler> logger)
+        ILogger<GetClassMicroGroupsQueryHandler> logger,
+        IClassHeatmapRepository? classHeatmapRepository = null)
     {
         _classGroupRepository = classGroupRepository;
         _classEnrollmentRepository = classEnrollmentRepository;
@@ -37,6 +39,7 @@ public class GetClassMicroGroupsQueryHandler : IRequestHandler<GetClassMicroGrou
         _contentGrpcClient = contentGrpcClient;
         _learningProfileRepository = learningProfileRepository;
         _logger = logger;
+        _classHeatmapRepository = classHeatmapRepository;
     }
 
     public async Task<Result<List<ClassMicroGroupDto>>> Handle(
@@ -82,11 +85,15 @@ public class GetClassMicroGroupsQueryHandler : IRequestHandler<GetClassMicroGrou
             skillDomainMap
         );
 
-        // Nạp hồ sơ năng lực của học sinh để hiển thị độ làm chủ đúng trong môn của lớp
-        var profiles = studentIds.Count > 0
-            ? await _learningProfileRepository.GetByStudentIdsAsync(studentIds, cancellationToken)
-            : new List<Domain.Entities.LearningProfile>();
-        var profilesByStudent = profiles.GroupBy(p => p.StudentId).ToDictionary(g => g.Key, g => g.ToList());
+        // Nạp hồ sơ năng lực thực tế đồng bộ theo Heatmap lớp để hiển thị đúng % độ làm chủ
+        var (profilesByStudent, allowedClassSkillIds) = await MicroGroupDomainHelper.LoadScopedClassSkillProfilesAsync(
+            request.ClassId,
+            studentIds,
+            effectiveDomainCode,
+            skillDomainMap,
+            _learningProfileRepository,
+            _classHeatmapRepository,
+            cancellationToken);
 
         var dtos = MicroGroupDomainHelper.BuildGroupDtos(
             groups,
@@ -94,7 +101,8 @@ public class GetClassMicroGroupsQueryHandler : IRequestHandler<GetClassMicroGrou
             profilesByStudent,
             skillNameMap,
             skillDomainMap,
-            effectiveDomainCode
+            effectiveDomainCode,
+            allowedClassSkillIds
         );
 
         return Result<List<ClassMicroGroupDto>>.Success(dtos);

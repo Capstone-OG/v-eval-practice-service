@@ -10,6 +10,7 @@ using V_Eval_Practice_Service.Application.Common.Interfaces;
 using V_Eval_Practice_Service.Application.Common.Interfaces.Repositories;
 using V_Eval_Practice_Service.Application.Common.Models;
 using V_Eval_Practice_Service.Application.Features.Predictions.DTOs;
+using V_Eval_Practice_Service.Domain.Entities;
 
 namespace V_Eval_Practice_Service.Application.Features.Predictions.Commands.SubmitPrescriptionSession;
 
@@ -18,6 +19,7 @@ public class SubmitPrescriptionSessionCommandHandler : IRequestHandler<SubmitPre
     private readonly IScorePredictionRepository _predictionRepository;
     private readonly IContentGrpcClient _contentGrpcClient;
     private readonly Microsoft.Extensions.Logging.ILogger<SubmitPrescriptionSessionCommandHandler> _logger;
+    private readonly IExamSubmissionRepository? _submissionRepository;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
@@ -27,11 +29,13 @@ public class SubmitPrescriptionSessionCommandHandler : IRequestHandler<SubmitPre
     public SubmitPrescriptionSessionCommandHandler(
         IScorePredictionRepository predictionRepository,
         IContentGrpcClient contentGrpcClient,
-        Microsoft.Extensions.Logging.ILogger<SubmitPrescriptionSessionCommandHandler> logger)
+        Microsoft.Extensions.Logging.ILogger<SubmitPrescriptionSessionCommandHandler> logger,
+        IExamSubmissionRepository? submissionRepository = null)
     {
         _predictionRepository = predictionRepository;
         _contentGrpcClient = contentGrpcClient;
         _logger = logger;
+        _submissionRepository = submissionRepository;
     }
 
     public async Task<Result<SubmitPrescriptionSessionResponseDto>> Handle(
@@ -85,31 +89,48 @@ public class SubmitPrescriptionSessionCommandHandler : IRequestHandler<SubmitPre
         // Chấm điểm bảo mật động bằng cách truy vấn trực tiếp bảng đáp án từ Content Service qua gRPC
         int totalQuestions = command.Request.Answers.Count;
         int correctCount = 0;
+        var questionResults = new List<PrescriptionQuestionResultDto>(totalQuestions);
 
         foreach (var answer in command.Request.Answers)
         {
             var selected = answer.SelectedOption?.Trim().ToUpperInvariant() ?? string.Empty;
+            string correctOption = string.Empty;
+            string explanation = string.Empty;
+            bool isCorrect = false;
 
             // Truy xuất trực tiếp thông tin câu hỏi và đáp án đúng từ Content Service qua gRPC
             var questionDetail = await _contentGrpcClient.GetQuestionDetailAsync(answer.QuestionId, cancellationToken);
             if (questionDetail != null && questionDetail.Options != null && questionDetail.Options.Count > 0)
             {
-                var correctOption = questionDetail.Options
-                    .FirstOrDefault(o => o.IsCorrect)?.OptionId?.Trim().ToUpperInvariant();
+                correctOption = questionDetail.Options
+                    .FirstOrDefault(o => o.IsCorrect)?.OptionId?.Trim().ToUpperInvariant() ?? string.Empty;
+                explanation = questionDetail.Explanation ?? string.Empty;
 
                 if (!string.IsNullOrEmpty(correctOption) && selected == correctOption)
                 {
                     correctCount++;
+                    isCorrect = true;
                 }
             }
             else
             {
                 // Fallback chỉ kích hoạt khi câu hỏi biến thể được sinh tạm thời nội bộ do gián đoạn mạng
+                correctOption = "A";
                 if (selected == "A")
                 {
                     correctCount++;
+                    isCorrect = true;
                 }
             }
+
+            questionResults.Add(new PrescriptionQuestionResultDto
+            {
+                QuestionId = answer.QuestionId,
+                SelectedOption = selected,
+                CorrectOption = correctOption,
+                IsCorrect = isCorrect,
+                Explanation = explanation
+            });
         }
 
         double accuracy = totalQuestions > 0 ? (double)correctCount / totalQuestions : 0.0;
@@ -142,6 +163,41 @@ public class SubmitPrescriptionSessionCommandHandler : IRequestHandler<SubmitPre
             resultMessage = $"Bạn trả lời đúng {correctCount}/{totalQuestions} câu ({accuracy * 100:0.0}%). Tỷ lệ yêu cầu để xóa thâm hụt là >= 67%. Hãy ôn lại lý thuyết và làm lại bài luyện tập nhé!";
         }
 
+        // Lưu lịch sử phiên luyện tập Knapsack vào ExamSubmissions để học sinh xem lại ở phần Luyện tập / Lịch sử làm bài
+        if (_submissionRepository != null)
+        {
+            try
+            {
+                Guid.TryParse(targetPrescription.PatternId, out var parsedExamId);
+                var now = DateTime.UtcNow;
+                var practiceRecord = new ExamSubmission
+                {
+                    SubmissionId = Guid.NewGuid(),
+                    StudentId = command.StudentId,
+                    ExamId = parsedExamId,
+                    ExamType = "KNAPSACK_PRACTICE",
+                    TotalScore = (int)Math.Round(accuracy * 100),
+                    TotalCorrect = correctCount,
+                    TotalQuestions = totalQuestions,
+                    TotalTimeSpentSeconds = Math.Max(1, totalQuestions * 45),
+                    StartedAt = now.AddSeconds(-Math.Max(1, totalQuestions * 45)),
+                    CompletedAt = now,
+                    Status = "COMPLETED",
+                    IntegrityStatus = "NORMAL",
+                    MentorVerdict = "APPROVED",
+                    PlacementClass = targetPrescription.PatternId,
+                    MentorNotes = $"Toa bù điểm Knapsack: {targetPrescription.PatternName}",
+                    AiCommentary = resultMessage
+                };
+                await _submissionRepository.AddAsync(practiceRecord, cancellationToken);
+                await _submissionRepository.SaveChangesAsync(cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Không thể lưu lịch sử luyện tập Knapsack cho học sinh {StudentId}.", command.StudentId);
+            }
+        }
+
         var response = new SubmitPrescriptionSessionResponseDto
         {
             PatternId = targetPrescription.PatternId,
@@ -153,7 +209,8 @@ public class SubmitPrescriptionSessionCommandHandler : IRequestHandler<SubmitPre
             IsMastered = isMastered,
             PointsRecovered = pointsRecovered,
             RemainingDeficit = remainingDeficit,
-            Message = resultMessage
+            Message = resultMessage,
+            QuestionResults = questionResults
         };
 
         return Result<SubmitPrescriptionSessionResponseDto>.Success(response);

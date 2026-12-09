@@ -49,11 +49,12 @@ public class ZpdQuestionSelector : IZpdQuestionSelector
     }
 
     /// <summary>
-    /// Tính xác suất trả lời đúng theo mô hình IRT 2PL: P = 1 / (1 + exp(-1.7 * a * (theta - b)))
+    /// Tính xác suất trả lời đúng theo mô hình IRT 2PL (thang Logistic của Baker, nhất quán với Python diagnostic_engine):
+    /// P = 1 / (1 + exp(-a * (theta - b)))
     /// </summary>
     public double CalculateIrt2PlProbability(double theta, double a, double b)
     {
-        double exponent = -1.7 * a * (theta - b);
+        double exponent = -a * (theta - b);
         return 1.0 / (1.0 + Math.Exp(exponent));
     }
 

@@ -18,6 +18,7 @@ public class ClassGroup
     public string? AssignedWorksheetId { get; set; }
     public string? AssignedWorksheetTitle { get; set; }
     public DateTime? WorksheetAssignedAt { get; set; }
+    public string? RemedialScheduleJson { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     // Navigation properties

@@ -75,6 +75,7 @@ public class GetDiagnosticSubmissionsByStudentHandler
                         CorrectOption = key?.CorrectOption ?? string.Empty,
                         IsCorrect = a.IsCorrect,
                         TimeSpentSeconds = a.TimeSpentSeconds,
+                        IsRapidGuess = DiagnosticRapidGuessRules.IsRapidGuess(a.SelectedOption, a.TimeSpentSeconds),
                         SkillId = key?.SkillId ?? string.Empty,
                         SkillName = key?.SkillName ?? string.Empty,
                         DomainId = key?.DomainId ?? string.Empty,
@@ -85,32 +86,12 @@ public class GetDiagnosticSubmissionsByStudentHandler
                 .OrderBy(q => q.QuestionOrder)
                 .ToList();
 
-            var skillBreakdowns = questionResults
-                .Where(q => !string.IsNullOrEmpty(q.SkillId))
-                .GroupBy(q => q.SkillId)
-                .Select(g =>
-                {
-                    var first = g.First();
-                    int count = g.Count();
-                    int correct = g.Count(x => x.IsCorrect);
-                    double pct = Math.Round((correct / (double)count) * 100, 2);
-                    return new SkillDiagnosticDto
-                    {
-                        SkillId = g.Key,
-                        SkillName = first.SkillName,
-                        DomainId = first.DomainId,
-                        DomainName = first.DomainName,
-                        TotalQuestions = count,
-                        CorrectCount = correct,
-                        AccuracyPercentage = pct,
-                        IsWeak = pct < 60.0
-                    };
-                })
-                .ToList();
+            var effectiveSkillRates = DiagnosticRapidGuessRules.BuildEffectiveSkillRates(questionResults);
+            var skillBreakdowns = DiagnosticRapidGuessRules.BuildSkillBreakdowns(questionResults, includeEmptySkillAsDefault: false);
 
             double theta0 = submission.Theta0 ?? 0.0;
             var radarChart = GetDiagnosticSubmissionByIdHandler.BuildRadarChart(questionResults, accuracy);
-            var skillPriors = GetDiagnosticSubmissionByIdHandler.BuildSkillPriors(skillBreakdowns, theta0);
+            var skillPriors = GetDiagnosticSubmissionByIdHandler.BuildSkillPriors(skillBreakdowns, theta0, effectiveSkillRates);
 
             dtos.Add(new DiagnosticSubmissionSummaryDto
             {
@@ -124,6 +105,7 @@ public class GetDiagnosticSubmissionsByStudentHandler
                 TotalQuestions = submission.TotalQuestions,
                 AccuracyPercentage = accuracy,
                 TotalTimeSpentSeconds = submission.TotalTimeSpentSeconds,
+                RapidGuessCount = questionResults.Count(q => q.IsRapidGuess),
                 Theta0 = theta0,
                 PlacementClass = submission.PlacementClass ?? "ACCELERATION",
                 StartedAt = submission.StartedAt,

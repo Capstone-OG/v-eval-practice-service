@@ -14,5 +14,9 @@ public interface IClassGroupRepository
     Task CreateGroupsAsync(IEnumerable<ClassGroup> groups, CancellationToken ct = default);
     Task DeleteGroupsByClassIdAsync(Guid classId, CancellationToken ct = default);
     Task<bool> AssignWorksheetAsync(Guid groupId, string worksheetId, string worksheetTitle, CancellationToken ct = default);
+    Task<bool> MoveMemberAsync(Guid classId, Guid studentId, Guid targetGroupId, CancellationToken ct = default);
+    Task<bool> SaveRemedialScheduleAsync(Guid groupId, string remedialScheduleJson, CancellationToken ct = default);
+    Task<IReadOnlyList<ClassGroup>> GetScheduledGroupsByTeacherIdAsync(Guid teacherId, Guid? classId = null, CancellationToken ct = default);
+    Task<IReadOnlyList<ClassGroup>> GetScheduledGroupsByStudentIdAsync(Guid studentId, CancellationToken ct = default);
     Task<int> SaveChangesAsync(CancellationToken ct = default);
 }

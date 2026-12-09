@@ -128,12 +128,21 @@ public class ClassHeatmapAggregatorService : IClassHeatmapAggregatorService
             double variance = skillPlts.Sum(p => Math.Pow(p - avgPlt, 2)) / skillPlts.Count;
             double stdDevPlt = Math.Round(Math.Sqrt(variance), 4);
 
-            // Cờ phân hóa 2 cực: sigma >= 0.28 VÀ struggling_rate >= 0.30
-            bool isBimodal = stdDevPlt >= 0.28 && strugglingRate >= 0.30;
+            int minSampleForClassAlert = enrolledStudentIds.Count >= 4
+                ? Math.Max(2, (int)Math.Ceiling(enrolledStudentIds.Count * 0.25))
+                : Math.Min(2, enrolledStudentIds.Count);
+            bool hasSufficientSample = skillPlts.Count >= minSampleForClassAlert;
 
-            // Phân loại cảnh báo sư phạm 3 cấp độ
+            // Cờ phân hóa 2 cực: sigma >= 0.28 VÀ struggling_rate >= 0.30 (khi đủ độ phủ học sinh)
+            bool isBimodal = hasSufficientSample && stdDevPlt >= 0.28 && strugglingRate >= 0.30;
+
+            // Phân loại cảnh báo sư phạm 3 cấp độ (chỉ báo đỏ cấp lớp khi đủ số lượng học sinh làm bài)
             string alertStatus;
-            if (strugglingRate >= 0.40 || avgPlt < 0.50)
+            if (!hasSufficientSample)
+            {
+                alertStatus = (strugglingCount > 0 || avgPlt < 0.70) ? "WARNING_AMBER" : "SAFE_GREEN";
+            }
+            else if (strugglingRate >= 0.40 || avgPlt < 0.50)
             {
                 alertStatus = "CRITICAL_RED";
             }

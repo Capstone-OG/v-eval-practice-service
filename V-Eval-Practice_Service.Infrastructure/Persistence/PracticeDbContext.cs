@@ -295,6 +295,7 @@ public class PracticeDbContext : DbContext
             entity.Property(e => e.AssignedWorksheetId).HasColumnName("assigned_worksheet_id").HasMaxLength(100);
             entity.Property(e => e.AssignedWorksheetTitle).HasColumnName("assigned_worksheet_title").HasMaxLength(255);
             entity.Property(e => e.WorksheetAssignedAt).HasColumnName("worksheet_assigned_at");
+            entity.Property(e => e.RemedialScheduleJson).HasColumnName("remedial_schedule_json");
             entity.Property(e => e.CreatedAt).HasColumnName("created_at");
 
             entity.HasOne(e => e.Class)
@@ -392,6 +393,7 @@ public class PracticeDbContext : DbContext
             entity.Property(e => e.AssignedWorksheetId).HasColumnName("assigned_worksheet_id").HasMaxLength(100);
             entity.Property(e => e.AssignedWorksheetTitle).HasColumnName("assigned_worksheet_title").HasMaxLength(255);
             entity.Property(e => e.WorksheetAssignedAt).HasColumnName("worksheet_assigned_at");
+            entity.Property(e => e.RemedialScheduleJson).HasColumnName("remedial_schedule_json");
             entity.Property(e => e.CreatedAt).HasColumnName("created_at");
 
             entity.HasOne(e => e.Class)

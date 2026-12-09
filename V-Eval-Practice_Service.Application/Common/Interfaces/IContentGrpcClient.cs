@@ -22,7 +22,8 @@ public record ExamQuestionKeyDto(
     string DomainCode = "",
     string SubjectName = "",
     string ChapterName = "",
-    string LessonName = ""
+    string LessonName = "",
+    double ItemDiscriminationA = 1.20
 );
 
 public record SkillTreeNodeDto(
@@ -59,7 +60,8 @@ public record MilestoneQuizQuestionDto(
     string SkillName,
     string PassageTitle = "",
     string PassageContent = "",
-    string PassageImageUrl = ""
+    string PassageImageUrl = "",
+    double ItemDiscriminationA = 1.20
 );
 
 public record MilestoneQuizResultDto(
@@ -83,7 +85,8 @@ public record QuestionDetailDto(
     string DomainId = "",
     string DomainName = "",
     string DomainCode = "",
-    string SubjectName = ""
+    string SubjectName = "",
+    double ItemDiscriminationA = 1.20
 );
 
 public interface IContentGrpcClient

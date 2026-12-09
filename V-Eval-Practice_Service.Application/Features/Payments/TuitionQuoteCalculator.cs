@@ -23,16 +23,17 @@ public record CourseProgressMetrics(
 );
 
 /// <summary>
-/// Bộ tính toán báo giá học phí cá nhân hóa (Luồng 2):
+/// Bộ tính toán báo giá học phí (Luồng 2):
 ///   - Đo tiến độ khóa/lớp và áp dụng cổng chặn ghép ngang > 30%.
-///   - Quy đổi số buổi miễn (>= 85% trên tập buổi còn lại S_remain) và video record chữa đề buổi đã qua (< 70% trên tập buổi đã dạy S_passed):
-///     Học phí = UnitPrice * (S_remain - Exempt) + (UnitPrice * 20%) * Makeup (video record chữa đề tính 20% đơn giá buổi trực tiếp).
+///   - Khóa mới (0% tiến độ): tính nguyên giá theo tổng số buổi (TotalSessions * UnitPrice).
+///   - Khóa đang chạy (<= 30%): trừ thẳng số buổi đã qua (PassedSessions * UnitPrice), chỉ thu số buổi còn lại (RemainingSessions * UnitPrice).
+///   - Không áp dụng miễn giảm 85% hay phụ thu video record buổi đã qua.
 ///   - Xác định miền lỗ hổng & tầng năng lực K-Means (Cơ bản / Tăng tốc / Nâng cao).
 /// </summary>
 public static class TuitionQuoteCalculator
 {
     public const decimal DefaultMaxEnrollmentProgressPct = 30.00m;
-    public const decimal MakeupSessionPriceRatio = 0.20m;
+    public const decimal MakeupSessionPriceRatio = 0.00m;
     public const double DefaultExemptThreshold = 0.85;
     public const double WeakSkillThreshold = 0.70;
     public const double PromotionAdvancedThreshold = 0.80;
@@ -84,10 +85,6 @@ public static class TuitionQuoteCalculator
             ? course.MaxEnrollmentProgressPct
             : DefaultMaxEnrollmentProgressPct;
 
-        double exemptThreshold = course.ExemptMasteryThreshold > 0m && course.ExemptMasteryThreshold <= 1m
-            ? (double)course.ExemptMasteryThreshold
-            : DefaultExemptThreshold;
-
         decimal progressPct = ComputeCourseProgressPercent(course, progressMetrics);
         bool isEnrollmentClosed = progressPct > maxProgressPct;
 
@@ -100,94 +97,18 @@ public static class TuitionQuoteCalculator
         var assessedSkills = orderedSkills.Where(s => s.MasteryScore.HasValue).ToList();
         bool hasBaseline = assessedSkills.Count > 0;
 
-        int exemptSessions = 0;
-        int makeupSessions = 0;
-        var exemptList = new List<TuitionSkillItemDto>();
-        var makeupList = new List<TuitionSkillItemDto>();
+        // Không còn tính miễn giảm >= 85% và không tính phí video record buổi đã qua:
+        // Khóa mới (passedSessions = 0) giữ nguyên giá; khóa đang học trừ thẳng các buổi đã qua.
+        const int exemptSessions = 0;
+        const int makeupSessions = 0;
+        var exemptList = Array.Empty<TuitionSkillItemDto>();
+        var makeupList = Array.Empty<TuitionSkillItemDto>();
 
-        if (orderedSkills.Count > 0 && hasBaseline)
-        {
-            if (assessedSkills.Count >= totalSessions)
-            {
-                // Phân phối tuần tự tập kỹ năng đã đo vào N = TotalSessions buổi học
-                var buckets = new List<CourseSkillAssessmentItem>[totalSessions];
-                for (int i = 0; i < totalSessions; i++) buckets[i] = new List<CourseSkillAssessmentItem>();
-
-                for (int idx = 0; idx < assessedSkills.Count; idx++)
-                {
-                    int bucketIdx = Math.Min(totalSessions - 1, idx * totalSessions / assessedSkills.Count);
-                    buckets[bucketIdx].Add(assessedSkills[idx]);
-                }
-
-                // Tập buổi S_remain (chưa dạy): miễn nếu tất cả kỹ năng đã đo trong buổi đều >= 85%
-                for (int b = passedSessions; b < totalSessions; b++)
-                {
-                    var assessedInBucket = buckets[b];
-                    if (assessedInBucket.Count > 0 && assessedInBucket.All(s => s.MasteryScore!.Value >= exemptThreshold))
-                    {
-                        exemptSessions++;
-                        var rep = assessedInBucket[0];
-                        exemptList.Add(new TuitionSkillItemDto(
-                            rep.SkillId,
-                            rep.SkillName,
-                            rep.DomainCode,
-                            Math.Round(assessedInBucket.Average(x => x.MasteryScore!.Value), 4),
-                            b + 1));
-                    }
-                }
-
-                // Tập buổi S_passed (đã dạy <= 30%): cộng bù nếu có lỗ hổng < 70%
-                for (int b = 0; b < passedSessions; b++)
-                {
-                    var weakInBucket = buckets[b]
-                        .Where(s => s.MasteryScore!.Value < WeakSkillThreshold)
-                        .ToList();
-                    if (weakInBucket.Count > 0)
-                    {
-                        makeupSessions++;
-                        var worst = weakInBucket.OrderBy(x => x.MasteryScore!.Value).First();
-                        makeupList.Add(new TuitionSkillItemDto(
-                            worst.SkillId,
-                            worst.SkillName,
-                            worst.DomainCode,
-                            Math.Round(worst.MasteryScore!.Value, 4),
-                            b + 1));
-                    }
-                }
-            }
-            else
-            {
-                // Khi số kỹ năng đã đánh giá trực tiếp ít hơn TotalSessions (ví dụ bài đầu vào 30 câu đo ~15-25 dạng):
-                // Quy đổi tỷ lệ trực tiếp từ tập kỹ năng đã đo lên S_remain (miễn) và S_passed (bù).
-                int masteryCount = assessedSkills.Count(s => s.MasteryScore!.Value >= exemptThreshold);
-                int weakCount = assessedSkills.Count(s => s.MasteryScore!.Value < WeakSkillThreshold);
-                double denom = assessedSkills.Count;
-
-                int rawExempt = (int)Math.Round(remainingSessions * (masteryCount / denom), MidpointRounding.AwayFromZero);
-                int rawMakeup = (int)Math.Round(passedSessions * (weakCount / denom), MidpointRounding.AwayFromZero);
-
-                exemptSessions = Math.Clamp(rawExempt, 0, remainingSessions);
-                makeupSessions = Math.Clamp(rawMakeup, 0, passedSessions);
-
-                foreach (var sk in assessedSkills.Where(s => s.MasteryScore!.Value >= exemptThreshold))
-                {
-                    exemptList.Add(new TuitionSkillItemDto(sk.SkillId, sk.SkillName, sk.DomainCode, Math.Round(sk.MasteryScore!.Value, 4), 0));
-                }
-                foreach (var sk in assessedSkills.Where(s => s.MasteryScore!.Value < WeakSkillThreshold))
-                {
-                    makeupList.Add(new TuitionSkillItemDto(sk.SkillId, sk.SkillName, sk.DomainCode, Math.Round(sk.MasteryScore!.Value, 4), 0));
-                }
-            }
-        }
-
-        int mainPayableSessions = Math.Max(0, remainingSessions - exemptSessions);
-        int payableSessions = mainPayableSessions + makeupSessions;
-        decimal makeupUnitPrice = Math.Round(unitPrice * MakeupSessionPriceRatio, 0, MidpointRounding.AwayFromZero);
+        int payableSessions = remainingSessions;
+        const decimal makeupUnitPrice = 0m;
         decimal originalAmount = unitPrice * totalSessions;
-        decimal finalAmount = isEnrollmentClosed
-            ? 0m
-            : (unitPrice * mainPayableSessions) + (makeupUnitPrice * makeupSessions);
-        decimal discountAmount = isEnrollmentClosed ? 0m : Math.Max(0m, originalAmount - finalAmount);
+        decimal finalAmount = unitPrice * remainingSessions;
+        decimal discountAmount = Math.Max(0m, originalAmount - finalAmount);
 
         string? blockReason = null;
         if (isEnrollmentClosed)
@@ -245,13 +166,15 @@ public static class TuitionQuoteCalculator
             DiscountAmount: discountAmount,
             FinalAmount: finalAmount,
             MaxEnrollmentProgressPct: maxProgressPct,
-            ExemptMasteryThreshold: (decimal)exemptThreshold,
+            ExemptMasteryThreshold: 0m,
             HasDiagnosticBaseline: hasBaseline,
             AssessedSkillCount: assessedSkills.Count,
             ExemptSkills: exemptList,
             MakeupSkills: makeupList,
             PlacementPreview: placementPreview,
-            MakeupUnitPrice: makeupUnitPrice);
+            MakeupUnitPrice: makeupUnitPrice,
+            StartDate: progressMetrics?.TermStartDate,
+            EndDate: progressMetrics?.TermEndDate);
     }
 
     public static double ResolveEffectiveDiagnosticMastery(

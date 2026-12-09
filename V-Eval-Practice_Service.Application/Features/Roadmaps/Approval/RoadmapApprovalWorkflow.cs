@@ -99,11 +99,48 @@ public class GetRoadmapReviewQueueQueryHandler : IRequestHandler<GetRoadmapRevie
 
         var roadmaps = await _roadmapRepository.GetByStatusesAsync(statuses, ct);
 
-        // Nếu lọc theo cơ sở (Academic Manager hoặc Director chọn lọc cơ sở) -> chỉ giữ học sinh thuộc cơ sở đó
+        // Nếu lọc theo cơ sở (Academic Manager hoặc Director chọn lọc cơ sở) -> giữ học sinh thuộc cơ sở đó
+        // (bao gồm cả học sinh đã xếp lớp trong ClassEnrollments lẫn học sinh mới gán CampusId ở Identity nhưng chưa xếp lớp)
         if (request.CampusId.HasValue && request.CampusId.Value != Guid.Empty)
         {
             var campusStudentIds = await _enrollmentRepository.GetEnrolledStudentIdsByCampusIdAsync(request.CampusId.Value, ct);
             var campusSet = campusStudentIds.ToHashSet();
+            var targetCampusStr = request.CampusId.Value.ToString();
+
+            var unplacedIds = roadmaps
+                .Select(r => r.StudentId)
+                .Distinct()
+                .Where(id => !campusSet.Contains(id))
+                .ToList();
+
+            if (unplacedIds.Count > 0)
+            {
+                using var sem = new SemaphoreSlim(8);
+                var profileTasks = unplacedIds.Select(async sid =>
+                {
+                    await sem.WaitAsync(ct);
+                    try
+                    {
+                        var prof = await _identityGrpcClient.GetStudentProfileAsync(sid, ct);
+                        return (sid, prof.Exists && string.Equals(prof.CampusId, targetCampusStr, StringComparison.OrdinalIgnoreCase));
+                    }
+                    catch
+                    {
+                        return (sid, false);
+                    }
+                    finally
+                    {
+                        sem.Release();
+                    }
+                });
+
+                var resolvedCampus = await Task.WhenAll(profileTasks);
+                foreach (var (sid, sameCampus) in resolvedCampus)
+                {
+                    if (sameCampus) campusSet.Add(sid);
+                }
+            }
+
             roadmaps = roadmaps.Where(r => campusSet.Contains(r.StudentId)).ToList();
         }
 

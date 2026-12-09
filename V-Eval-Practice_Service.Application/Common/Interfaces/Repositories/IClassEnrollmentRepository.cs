@@ -52,4 +52,9 @@ public interface IClassEnrollmentRepository
 
     Task<int> SaveChangesAsync(
         CancellationToken ct = default);
+
+    Task<IReadOnlyList<(Guid StudentId, Guid ClassId, string ClassName, Guid? CampusId, Guid? TeacherId)>> GetStudentClassContextsAsync(
+        IEnumerable<Guid> studentIds,
+        CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<(Guid, Guid, string, Guid?, Guid?)>>(Array.Empty<(Guid, Guid, string, Guid?, Guid?)>());
 }

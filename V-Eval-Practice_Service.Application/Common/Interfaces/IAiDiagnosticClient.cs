@@ -12,7 +12,8 @@ public record DiagnosticAnswerItemPayload(
     [property: JsonPropertyName("domain_id")] string DomainId,
     [property: JsonPropertyName("difficulty_level")] int DifficultyLevel,
     [property: JsonPropertyName("is_correct")] bool IsCorrect,
-    [property: JsonPropertyName("time_spent_seconds")] int TimeSpentSeconds
+    [property: JsonPropertyName("time_spent_seconds")] int TimeSpentSeconds,
+    [property: JsonPropertyName("item_discrimination_a")] double ItemDiscriminationA = 1.20
 );
 
 public record DiagnosticDomainNamePayload(

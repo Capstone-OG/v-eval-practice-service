@@ -26,15 +26,18 @@ public class PayOsPaymentService : IPayOsPaymentService
         var apiKey = configuration["PayOS:ApiKey"] ?? "mock-api-key";
         var checksumKey = configuration["PayOS:ChecksumKey"] ?? "mock-checksum-key";
 
+        var httpClient = new HttpClient(new HttpClientHandler
+        {
+            ServerCertificateCustomValidationCallback = (message, cert, chain, errors) => true
+        });
+        httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("V-Eval-Practice-Service/1.0");
+
         _payOs = new PayOSClient(new PayOSOptions
         {
             ClientId = clientId,
             ApiKey = apiKey,
             ChecksumKey = checksumKey,
-            HttpClient = new HttpClient(new HttpClientHandler
-            {
-                ServerCertificateCustomValidationCallback = (message, cert, chain, errors) => true
-            })
+            HttpClient = httpClient
         });
     }
 
@@ -61,7 +64,7 @@ public class PayOsPaymentService : IPayOsPaymentService
             response.OrderCode,
             response.CheckoutUrl,
             response.PaymentLinkId,
-            response.Status.ToString(),
+            response.Status.ToString().ToUpperInvariant(),
             response.QrCode
         );
     }
@@ -120,7 +123,7 @@ public class PayOsPaymentService : IPayOsPaymentService
                 paymentInfo.OrderCode,
                 null,
                 paymentInfo.Id,
-                paymentInfo.Status.ToString(),
+                paymentInfo.Status.ToString().ToUpperInvariant(),
                 null
             );
         }

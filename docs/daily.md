@@ -10,6 +10,105 @@
 
 ---
 
+## [09/12/2026] - Truyền & Áp Dụng `item_discrimination_a` Thật Từ Content gRPC Vào Diagnostic IRT, ZPD & BKT
+
+- **Đồng Bộ gRPC & Diagnostic Payload ([`content.proto`](../V-Eval-Practice_Service.Infrastructure/Protos/content.proto), [`IContentGrpcClient.cs`](../V-Eval-Practice_Service.Application/Common/Interfaces/IContentGrpcClient.cs), [`ContentGrpcClient.cs`](../V-Eval-Practice_Service.Infrastructure/GrpcClients/ContentGrpcClient.cs), [`IAiDiagnosticClient.cs`](../V-Eval-Practice_Service.Application/Common/Interfaces/IAiDiagnosticClient.cs), [`SubmitDiagnosticCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/DiagnosticSubmissions/Commands/SubmitDiagnostic/SubmitDiagnosticCommandHandler.cs))**:
+  - Cập nhật `QuestionSummary`, `GetQuestionDetailResponse`, `QuestionAnswerKey` và `QuizQuestionItem` nhận `item_discrimination_a` từ Content Service (nâng cache key `exam-keys` sang `:v2`).
+  - Truyền `ItemDiscriminationA` vào `QuestionResultDto` và `DiagnosticAnswerItemPayload` khi gọi AI Engine `/api/v1/diagnostic/analyze` (vẫn giữ nguyên phạt khoanh vội `< 5s`).
+- **Thống Nhất Thang Logistic Baker Ở ZPD & PLAR (`APPLY`) ([`ZpdQuestionSelector.cs`](../V-Eval-Practice_Service.Application/Common/Adaptive/ZpdQuestionSelector.cs), [`GetNextQuestionQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Stages/Queries/GetNextQuestion/GetNextQuestionQueryHandler.cs), [`SubmitAnswerCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/Stages/Commands/SubmitAnswer/SubmitAnswerCommandHandler.cs))**:
+  - Đọc `ItemDiscriminationA` thật trong `GetNextQuestionQueryHandler` và `SubmitAnswerCommandHandler` (bỏ gán cứng `1.20` / `bloomLevel >= 3 ? 1.35 : 1.20`).
+  - Loại bỏ hệ số `1.7` lệch chuẩn trong `ZpdQuestionSelector.CalculateIrt2PlProbability` để thống nhất thang Baker Logistic `` `P = 1 / (1 + e^(-a * (theta - b)))` `` với `diagnostic_engine.py`.
+- **Kiểm Thử ([`ZpdQuestionSelectorTests.cs`](../V-Eval-Practice_Service.Tests/Adaptive/ZpdQuestionSelectorTests.cs), [`DiagnosticRapidGuessTests.cs`](../V-Eval-Practice_Service.Tests/Features/DiagnosticSubmissions/DiagnosticRapidGuessTests.cs))**:
+  - Bổ sung 3 test mới kiểm chứng `CalculateIrt2PlProbability`, chọn câu `SelectNextQuestion` theo `a`, và forward `ItemDiscriminationA` trong `SubmitDiagnostic`; `dotnet test` đạt **108/108 Passed** (`0` Failed), isolated API build **0 Error(s)**.
+
+---
+
+## [08/12/2026] - Ràng Buộc Phạt Khoanh Vội `< 5s` Ở Backend Chẩn Đoán Đầu Vào (`Phương Án A`)
+
+- **Chuẩn Hóa Quy Tắc Phạt `< 5s` Dùng Chung ([`DiagnosticRapidGuessRules.cs`](../V-Eval-Practice_Service.Application/Features/DiagnosticSubmissions/DiagnosticRapidGuessRules.cs), [`DiagnosticSubmissionDtos.cs`](../V-Eval-Practice_Service.Application/Features/DiagnosticSubmissions/DTOs/DiagnosticSubmissionDtos.cs))**:
+  - Định nghĩa `RapidGuessThresholdSeconds = 5` và `RapidGuessCorrectWeight = 0.25`: chỉ gắn cờ `IsRapidGuess = true` khi học sinh **có chọn đáp án** (`!string.IsNullOrWhiteSpace(SelectedOption)`) nhưng thời gian làm `< 5` giây (không phạt oan các câu bỏ trống/hết giờ `0s`).
+  - Mở rộng `QuestionResultDto.IsRapidGuess`, `SkillDiagnosticDto.RapidGuessCount`, `SubmitDiagnosticResponseDto.RapidGuessCount` và `DiagnosticSubmissionSummaryDto.RapidGuessCount`, đồng thời gộp logic `BuildSkillBreakdowns` về một hàm dùng chung.
+- **Đồng Bộ Giảm Trọng Số Kỹ Năng, Heatmap & Fallback `Theta0` ([`SubmitDiagnosticCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/DiagnosticSubmissions/Commands/SubmitDiagnostic/SubmitDiagnosticCommandHandler.cs), [`GetDiagnosticSubmissionById.cs`](../V-Eval-Practice_Service.Application/Features/DiagnosticSubmissions/Queries/GetDiagnosticSubmissionById/GetDiagnosticSubmissionById.cs), [`GetDiagnosticSubmissionsByStudent.cs`](../V-Eval-Practice_Service.Application/Features/DiagnosticSubmissions/Queries/GetDiagnosticSubmissionsByStudent/GetDiagnosticSubmissionsByStudent.cs))**:
+  - Sửa bước cập nhật `LearningProfiles`, `ClassSkillHeatmaps`, `IsWeak` và `SkillPriors`: câu làm đúng trong `< 5s` chỉ nhận trọng số `0.25` thay vì `1.00`, tránh việc ghi đè ngược `P(L0)` từ AI Engine và ngăn câu khoanh bừa đạt ngưỡng `MASTERED`.
+  - Cập nhật `fallbackTheta0` khi AI Engine gián đoạn sử dụng `ComputeEffectiveCorrectRatio` và bổ sung cảnh báo trong `AiCommentary` khi phát hiện `RapidGuessCount > 0`.
+- **Kiểm Thử ([`DiagnosticRapidGuessTests.cs`](../V-Eval-Practice_Service.Tests/Features/DiagnosticSubmissions/DiagnosticRapidGuessTests.cs))**:
+  - Bổ sung unit test cho `IsRapidGuess`, `SubmitDiagnosticCommandHandler` và `GetDiagnosticSubmissionByIdHandler`; `dotnet test` đạt **105/105 Passed** (`0` Failed, `0` Skipped), `dotnet build V-Eval-Practice_Service.API.csproj` đạt **0 Error(s)** (1 warning `CS8601` có sẵn tại `GetPrescriptionSessionQueryHandler.cs`).
+
+---
+
+## [07/12/2026] - Chặn Lộ Chat Riêng Tư Cho Giáo Viên & Bổ Sung RBAC Proxy Knowledge Graph (`LOG-03`)
+
+- **Bảo Vệ Dữ Liệu Tương Tác Gia Sư AI ([`AiTutorController.cs`](../V-Eval-Practice_Service.API/Controllers/AiTutorController.cs), [`AiTutorWorkflowService.cs`](../V-Eval-Practice_Service.Application/Features/AiTutor/AiTutorWorkflowService.cs))**:
+  - Chặn role `Student` / `Parent` (`403 Forbidden`) ở `GET /api/practice/ai-tutor/interactions`.
+  - Khi caller là `Teacher` (`IsTeacherOnly`), tự động ép `effectiveReportedOnly = true` (kể cả khi client gửi `reportedOnly=false`), đồng thời lọc chặt ở BE chỉ giữ các ca đã bị báo cáo/xử lý thuộc đúng danh sách học sinh trong lớp của giáo viên đó (`ClassEnrollments`).
+- **RBAC Proxy Cho `override-exemplar` & `add-trap` ([`IAiTutorClient.cs`](../V-Eval-Practice_Service.Application/Common/Interfaces/IAiTutorClient.cs), [`AiTutorClient.cs`](../V-Eval-Practice_Service.Infrastructure/HttpClients/AiTutorClient.cs), [`AiTutorController.cs`](../V-Eval-Practice_Service.API/Controllers/AiTutorController.cs))**:
+  - Bổ sung `POST /api/practice/ai-tutor/interactions/{interactionId:guid}/override-exemplar` và `POST .../add-trap` kiểm tra bắt buộc `caller.HasElevatedRole` (`403` cho giáo viên/học sinh/phụ huynh) và validate payload đầu vào trước khi chuyển tiếp sang AI Engine.
+- **Kiểm Thử ([`AiTutorWorkflowTests.cs`](../V-Eval-Practice_Service.Tests/Features/AiTutor/AiTutorWorkflowTests.cs))**:
+  - Bổ sung 2 test mới (`GetEnrichedInteractions_WhenTeacherOnly_ShouldForceReportedOnlyAndFilterOutUnreportedOrOtherClassStudents`, `SubmitOverrideExemplarAndAddNewTrap_ShouldValidateAndForwardPayloads`); `dotnet test --nologo` đạt **97/97 Passed** (`0` Failed, `0` Skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` đạt **0 Error(s)** (1 warning `CS8601` có sẵn).
+
+---
+
+## [06/12/2026] - Mở Rộng Hiển Thị Thi Thử V-ACT 120 Câu Cho Giảng Viên 4 Miền
+
+- **Truy Vấn Thi Thử Theo Học Sinh Đang `ENROLLED` ([`MockExamRepository.cs`](../V-Eval-Practice_Service.Infrastructure/Persistence/Repositories/MockExamRepository.cs))**:
+  - Sửa điều kiện lọc `QueryMockSubmissionsAsync` từ `(!s.EnrolledClassId.HasValue && enrolledStudentIds.Contains(s.StudentId))` sang `enrolledStudentIds.Contains(s.StudentId)` để cả 4 giảng viên các lớp miền mà học sinh đang ghi danh (`ENROLLED`) đều xem được bài `MOCK_EXAM` 120 câu (thay vì chỉ hiển thị cho 1 lớp duy nhất gắn trong `EnrolledClassId`).
+- **Kiểm Thử**: `dotnet test` đạt **95/95 Passed** (`0` Failed, `0` Skipped).
+
+---
+
+## [06/12/2026] - Đồng Bộ Thuật Toán Gom Nhóm Vi Mô Với Dữ Liệu Heatmap Thực Tế & Balanced K-Means
+
+- **Khử Lệch Dữ Liệu Ngoài Lớp ([`MicroGroupDomainHelper.cs`](../V-Eval-Practice_Service.Application/Common/Graph/MicroGroupDomainHelper.cs), [`AutoPartitionMicroGroupsCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/Classes/Commands/AutoPartitionMicroGroups/AutoPartitionMicroGroupsCommandHandler.cs), [`GetClassMicroGroupsQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Classes/Queries/GetClassMicroGroups/GetClassMicroGroupsQueryHandler.cs))**:
+  - Bổ sung `LoadScopedClassSkillProfilesAsync` đọc điểm trực tiếp từ `ClassSkillHeatmaps` + `LearningProfiles` lọc chặt theo tập `ClassHeatmapSummaries` của lớp, giúp `%` thành viên và danh sách kỹ năng yếu khớp 100% với bảng Heatmap (fallback về `LearningProfiles` miền khi lớp mới chưa có Heatmap).
+- **Balanced K-Means & Chuẩn Hóa Trọng Tâm `< 50%` ([`ClassMicroClusterer.cs`](../V-Eval-Practice_Service.Application/Common/Graph/ClassMicroClusterer.cs))**:
+  - Bỏ điền giả `0.50` và `Random(42)`, dùng Balanced K-Means 2 tầng ưu tiên tổng độ hổng `< 50%` (`ResolveWeakDeficit`) và kỹ năng thấp nhất (`ResolveStudentMinSkill`) kết hợp thành phần thiếu hụt từng kỹ năng trong hoán đổi cặp giảm SSE (giữ nguyên quota `3–5` em/bàn), đảm bảo các học sinh có chỉ số kỹ năng thấp nhất (như `32%` dù TB môn `64%`) không bị học sinh thiếu dữ liệu `50%` chiếm chỗ ở `Nhóm 01`; gắn trọng tâm ưu tiên kỹ năng `< 50%`.
+- **Đồng Bộ Điểm Trọng Tâm Bàn Học & Thứ Tự Thành Viên ([`MicroGroupDomainHelper.cs`](../V-Eval-Practice_Service.Application/Common/Graph/MicroGroupDomainHelper.cs), [`ClassMicroGroupDtos.cs`](../V-Eval-Practice_Service.Application/Features/Classes/DTOs/ClassMicroGroupDtos.cs))**:
+  - Bổ sung `FocusMastery` trên `ClassGroupMemberDto` tính theo đúng chuyên đề yếu trọng tâm của nhóm (`CommonWeakSkillIds`) trong khi giữ `Mastery` là điểm trung bình chung đã lọc theo lớp, và sắp xếp `Members` yếu -> khá (`FocusMastery ?? Mastery`) để DB/API trả về nhất quán.
+- **Kiểm Soát Độ Phủ Dữ Liệu Trên Heatmap & Chia Nhóm Tránh Nhiễu Kĩ Năng Lẻ ([`GetClassHeatmapQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Classes/Queries/GetClassHeatmap/GetClassHeatmapQueryHandler.cs), [`ClassHeatmapAggregatorService.cs`](../V-Eval-Practice_Service.Infrastructure/Services/ClassHeatmapAggregatorService.cs), [`ClassMicroClusterer.cs`](../V-Eval-Practice_Service.Application/Common/Graph/ClassMicroClusterer.cs))**:
+  - Ngăn chuyên đề mới chỉ có 1–2 em chạm tới (`< max(2, 25% sĩ số)`) gắn cờ đỏ cấp lớp `CRITICAL_RED` hay lấn át `PedagogicalAlerts` (tránh tình trạng lớp Toán có 89 cột lẻ `0%` đẩy các chuyên đề thực học của lớp xuống khỏi Top 8); nâng key cache sang `heatmap:v3:`.
+  - Bổ sung ngưỡng `sharedSkillThreshold` trong `ClassMicroClusterer` để ưu tiên độ hổng `< 50%` trên chuyên đề chung của lớp trước kỹ năng lẻ chỉ 1 học sinh từng làm khi xếp nhóm và đặt tên `FocusArea`.
+- **Lưu Thật Đổi Bàn, Lịch Phụ Đạo PostgreSQL, Giao Phiếu Bàn Nâng Cao & Khớp `%` Trọng Tâm (`MoveMicroGroupMember`, `ScheduleMicroGroupRemedial`, `AssignGroupWorksheet`)**:
+  - Thêm API `POST /micro-groups/move-member` (`MoveMicroGroupMemberCommandHandler`) cập nhật trực tiếp `ClassGroupMembers` trong PostgreSQL và trả lại DTO mới nhất.
+  - Bổ sung cột `remedial_schedule_json` (`ClassGroup`, `PracticeFlow2SchemaEnsurer`), API `POST /micro-groups/{groupId}/schedule`, `GET /teacher/remedial-sessions` & `GET /student/{studentId}/remedial-sessions` để lưu và đồng bộ lịch phụ đạo 2 chiều qua DB.
+  - Khớp `FocusMastery` trên đúng top 2 chuyên đề chính hiển thị của bàn (`primaryFocusSkillSet`) và trả đủ toàn bộ `CommonWeakSkillNames`; hỗ trợ bàn nâng cao (`CommonWeakSkillIds = []`) tự lấy top kỹ năng của lớp từ Heatmap để sinh phiếu bài tập theo mức Bloom yêu cầu.
+- **Kiểm Thử ([`MicroGroupDomainScopingTests.cs`](../V-Eval-Practice_Service.Tests/Features/Classes/MicroGroupDomainScopingTests.cs))**:
+  - Bổ sung 3 test mới (`BuildGroupDtos_AlignsFocusMasteryWithTopDisplayedFocusSkillsNotHiddenColumns`, `AssignGroupWorksheet_WithAdvancedGroupNoWeakSkills_UsesClassHeatmapSkillsAndBloomRange`, `MoveMember_And_ScheduleRemedial_PersistAndReturnExpectedDtos`); `dotnet test` đạt **95/95 Passed** (`0` Failed, `0` Skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` đạt **0 Warning(s), 0 Error(s)**.
+
+---
+
+## [06/12/2026] - Tối Ưu Cảnh Báo Sớm, Đồng Bộ Cơ Sở Duyệt Lộ Trình & Hoàn Thiện Luồng Knapsack ROI
+
+- **Đồng Bộ Cơ Sở Hàng Đợi Duyệt Lộ Trình ([`RoadmapApprovalWorkflow.cs`](../V-Eval-Practice_Service.Application/Features/Roadmaps/Approval/RoadmapApprovalWorkflow.cs))**:
+  - Bổ sung tra cứu song song `CampusId` qua Identity gRPC (`GetStudentProfileAsync`) cho những học sinh chưa có bản ghi `ClassEnrollments`, giúp Quản lý cơ sở không bị sót lộ trình do Giảng viên gửi lên.
+- **Tối Ưu Performance Bảng Điều Khiển Cảnh Báo Sớm ([`IScorePredictionRepository.cs`](../V-Eval-Practice_Service.Application/Common/Interfaces/Repositories/IScorePredictionRepository.cs), [`ScorePredictionRepository.cs`](../V-Eval-Practice_Service.Infrastructure/Persistence/Repositories/ScorePredictionRepository.cs), [`GetAlertsDashboardQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/EarlyWarnings/Queries/GetAlertsDashboard/GetAlertsDashboardQueryHandler.cs))**:
+  - Thêm batch query `GetLatestByStudentIdsAsync` thay thế N+1 truy vấn `ScorePredictions`; giữ các truy vấn dùng chung `PracticeDbContext` chạy tuần tự theo chuẩn EF Core và chạy song song lời gọi Identity gRPC (`SemaphoreSlim(8)`).
+- **Chuẩn Hóa Câu Hỏi & Lưu Lịch Sử Toa Bù Điểm Knapsack ([`RecalculatePredictionCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/Predictions/Commands/RecalculatePrediction/RecalculatePredictionCommandHandler.cs), [`GetPrescriptionSessionQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Predictions/Queries/GetPrescriptionSession/GetPrescriptionSessionQueryHandler.cs), [`SubmitPrescriptionSessionCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/Predictions/Commands/SubmitPrescriptionSession/SubmitPrescriptionSessionCommandHandler.cs), [`SubmitPrescriptionSessionDtos.cs`](../V-Eval-Practice_Service.Application/Features/Predictions/DTOs/SubmitPrescriptionSessionDtos.cs), [`GetStudentDashboardQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Analytics/Queries/GetStudentDashboard/GetStudentDashboardQueryHandler.cs))**:
+  - Lọc ứng viên Knapsack ưu tiên kỹ năng có `QuestionCount >= 2`; sửa fallback `< 2` câu trong `GetPrescriptionSessionQueryHandler` tránh trả trùng 1 câu từ `Content Service`; trả về `QuestionResults` (`CorrectOption`, `IsCorrect`, `Explanation`) và lưu lịch sử `KNAPSACK_PRACTICE` vào `ExamSubmissions` (tách khỏi tính điểm V-ACT 1200).
+- **Kiểm Thử**: `dotnet test --no-restore --verbosity minimal` đạt **87/87 Passed** (`0` Failed, `0` Skipped).
+
+---
+
+## [06/12/2026] - Tái Thiết Kế Công Thức Học Phí: Bỏ Đánh Giá 85% & Video Record, Trừ Thẳng Buổi Đã Qua
+
+- **Đơn Giản Hóa Quy Tắc Tính Học Phí ([`TuitionQuoteCalculator.cs`](../V-Eval-Practice_Service.Application/Features/Payments/TuitionQuoteCalculator.cs), [`CreatePaymentLinkCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/Payments/Commands/CreatePaymentLink/CreatePaymentLinkCommandHandler.cs), [`PaymentDtos.cs`](../V-Eval-Practice_Service.Application/Features/Payments/DTOs/PaymentDtos.cs))**:
+  - Loại bỏ hoàn toàn miễn giảm `>= 85%` (`ExemptSessions = 0`, `ExemptMasteryThreshold = 0`) và phí `video record` `20%` (`MakeupSessions = 0`, `MakeupUnitPrice = 0`); bổ sung `StartDate`/`EndDate` trên `TuitionQuoteResponseDto`.
+  - Khóa mới `0%` giữ nguyên giá `` `UnitPrice * TotalSessions` ``; khóa đang học trong ngưỡng `<= 30%` giảm giá đúng bằng `` `UnitPrice * PassedSessions` `` và chỉ thu `` `UnitPrice * RemainingSessions` ``.
+- **Kiểm Thử ([`TuitionQuoteAndFlow2Tests.cs`](../V-Eval-Practice_Service.Tests/Commands/Payments/TuitionQuoteAndFlow2Tests.cs))**:
+  - `dotnet test` đạt **87/87 Passed** (`0` Failed, `0` Skipped); `dotnet build V-Eval-Practice_Service.API.csproj` **0 Warning(s), 0 Error(s)**.
+
+---
+
+## [05/12/2026] - Hoàn Thiện Workflow 3 Cấp Báo Cáo Câu Trả Lời Gia Sư AI (`Student -> Teacher -> Manager`)
+
+- **Chuyển Tiếp `interaction_id` Thật & Gỡ Fake Report Fallback ([`IAiTutorClient.cs`](../V-Eval-Practice_Service.Application/Common/Interfaces/IAiTutorClient.cs), [`AiTutorClient.cs`](../V-Eval-Practice_Service.Infrastructure/HttpClients/AiTutorClient.cs), [`AiTutorController.cs`](../V-Eval-Practice_Service.API/Controllers/AiTutorController.cs))**:
+  - `StreamSocraticGuidanceAsync` phát `InteractionIdMarker` khi AI Engine trả `interaction_id` trong SSE `done`, để `GetSocraticStreamAsync` gửi kèm `data: {"interaction_id":"..."}` về Web Client thay cho ID giả; `ReportInteractionAsync` trả `null` khi lỗi thay vì giả thành công.
+- **Enrichment Danh Tính / Lớp / Cơ Sở & API Giáo Viên / Manager ([`AiTutorWorkflowService.cs`](../V-Eval-Practice_Service.Application/Features/AiTutor/AiTutorWorkflowService.cs), [`IClassEnrollmentRepository.cs`](../V-Eval-Practice_Service.Application/Common/Interfaces/Repositories/IClassEnrollmentRepository.cs), [`ClassEnrollmentRepository.cs`](../V-Eval-Practice_Service.Infrastructure/Persistence/Repositories/ClassEnrollmentRepository.cs), [`AiTutorController.cs`](../V-Eval-Practice_Service.API/Controllers/AiTutorController.cs))**:
+  - Truy vấn batch tên học sinh qua Identity gRPC và lớp/cơ sở qua `GetStudentClassContextsAsync`; mở 3 endpoint `/interactions/{interactionId:guid}/teacher-handle` (`403` cho học sinh/phụ huynh), `/manager-review` và `/resolve` (`403` nếu không có `HasElevatedRole`).
+- **Kiểm Thử**: Bổ sung [`AiTutorWorkflowTests.cs`](../V-Eval-Practice_Service.Tests/Features/AiTutor/AiTutorWorkflowTests.cs); `dotnet test` đạt **87/87 Passed** (`0` Failed, `0` Skipped); `dotnet build V-Eval-Practice_Service.API.csproj` đạt **0 Warning(s), 0 Error(s)**.
+>>>>>>> origin/develop
+
+---
+
 ## [05/12/2026] - Tối Ưu Tốc Độ Tải Lịch Ôn Tập SM-2 (`GetDailyReviewQueryHandler`) Bằng Deduplicate & Parallel gRPC
 
 - **Khử N+1 gRPC Tuần Tự Khi Tải Câu Biến Thể ([`GetDailyReviewQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Mistakes/Queries/GetDailyReview/GetDailyReviewQueryHandler.cs))**:
@@ -28,7 +127,9 @@
   - Thêm 10 cột thật trên bảng `v_eval_practice."SystemAlerts"`, mở mới `/escalate` và `/confirm-counseling`, giữ trạng thái `PENDING_PARENT_CONFIRM -> PARENT_CONFIRMED -> COMPLETED`.
 - **Khắc Phục Lỗi Quyền & Phân Giải ID Con Cho Role Phụ Huynh ([`StudentAccessResolver.cs`](../V-Eval-Practice_Service.Application/Common/Interfaces/StudentAccessResolver.cs), [`ApiControllerBase.cs`](../V-Eval-Practice_Service.API/Controllers/Base/ApiControllerBase.cs), [`EarlyWarningsController.cs`](../V-Eval-Practice_Service.API/Controllers/EarlyWarningsController.cs), [`PredictionsController.cs`](../V-Eval-Practice_Service.API/Controllers/PredictionsController.cs), [`RoadmapsController.cs`](../V-Eval-Practice_Service.API/Controllers/RoadmapsController.cs), [`GetParentDashboardQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Analytics/Queries/GetParentDashboard/GetParentDashboardQueryHandler.cs), [`ParentDashboardDtos.cs`](../V-Eval-Practice_Service.Application/Features/Analytics/DTOs/ParentDashboardDtos.cs))**:
   - Trước đây `ResolveUserId(studentId)` ưu tiên header `X-User-Id` / JWT của Phụ huynh khiến mọi API `?studentId=` (`my-alerts`, `mark-read`, `my-forecast`, `prescriptions`, `my-roadmap`) tự truy vấn theo ID Phụ huynh thay vì ID của con. Đã bổ sung `ResolveTargetStudentIdAsync` kiểm tra quan hệ `Parent -> Child` qua `IdentityGrpc.GetParentStudentsAsync`, đồng thời sửa kiểm tra role `"PARENT"` không phân biệt hoa thường trên `ConfirmCounseling` và bổ sung `TargetScore`, `CommittedWeeklyHours` + đọc `SystemAlerts` thật đang mở trên `GetParentDashboardQueryHandler`.
-- **Kiểm Thử**: Cập nhật [`CoreFlow6PredictionTests.cs`](../V-Eval-Practice_Service.Tests/Features/Predictions/CoreFlow6PredictionTests.cs) & [`EarlyWarningCounselingTests.cs`](../V-Eval-Practice_Service.Tests/Features/EarlyWarnings/EarlyWarningCounselingTests.cs); `dotnet test V-Eval-Practice_Service.Tests.csproj` đạt **82/82 Passed** (`0` lỗi); `V-Eval-Practice_Service.API` compile cô lập **0 Warning(s), 0 Error(s)**.
+- **Khắc Phục Kẹt Trạng Thái `PENDING` Sau Thanh Toán PayOS Thành Công ([`PayOsPaymentService.cs`](../V-Eval-Practice_Service.Infrastructure/Services/PayOsPaymentService.cs), [`GetPaymentStatusQuery.cs`](../V-Eval-Practice_Service.Application/Features/Payments/Queries/GetPaymentStatus/GetPaymentStatusQuery.cs), [`TuitionQuoteAndFlow2Tests.cs`](../V-Eval-Practice_Service.Tests/Commands/Payments/TuitionQuoteAndFlow2Tests.cs))**:
+  - Sửa lỗi thư viện PayOS v2 trả enum `PaymentLinkStatus.Paid` (`"Paid"` PascalCase) khiến so sánh phân biệt hoa thường `payOsInfo.Status == "PAID"` trong `GetPaymentStatusQueryHandler` không khớp và bỏ qua kích hoạt đơn trên môi trường local không nhận webhook; chuẩn hóa `.ToUpperInvariant()` + `User-Agent` `V-Eval-Practice-Service/1.0` trong `PayOsPaymentService` và bổ sung xếp lớp K-Means + đồng bộ `TargetScore` khi xác nhận qua polling fallback.
+- **Kiểm Thử**: Cập nhật [`CoreFlow6PredictionTests.cs`](../V-Eval-Practice_Service.Tests/Features/Predictions/CoreFlow6PredictionTests.cs), [`EarlyWarningCounselingTests.cs`](../V-Eval-Practice_Service.Tests/Features/EarlyWarnings/EarlyWarningCounselingTests.cs) & [`TuitionQuoteAndFlow2Tests.cs`](../V-Eval-Practice_Service.Tests/Commands/Payments/TuitionQuoteAndFlow2Tests.cs); `dotnet test V-Eval-Practice_Service.Tests.csproj` đạt **83/83 Passed** (`0` lỗi); `dotnet build V-Eval-Practice_Service.API.csproj` đạt **0 Warning(s), 0 Error(s)**.
 
 ## [05/12/2026] - Chuẩn Hóa Học Phí Chữa Đề `10.000 ₫/buổi`, Video Record `20%`, Chỉ Số Thực Tế `SkillPriors` & Việt Hóa Fallback
 

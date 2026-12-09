@@ -1427,10 +1427,99 @@
 - **Quantitative 3-Tier Warning Sweep & Dashboard Telemetry (`EarlyWarningTierEvaluator.cs`, `EarlyWarningSweepService.cs`, `GetAlertsDashboardQueryHandler.cs`, `IdentityGrpcClient.cs`, `StudentActivityRepository.cs`, `ExamSubmissionRepository.cs`)**: Derived committed weekly hours (`study_hours_day * 7`) via Identity gRPC, batched 7-day/14-day study hours, session attendance percentages (`PRESENT`/`LATE`), and unapproved `FLAGGED_FOR_REVIEW` exam counts across `Cấp 1 (60–79%)`, `Cấp 2 (40–59% or deficit >= 30)`, and `Cấp 3 (< 40% over 2 weeks or flagged proctoring violation)`, surfacing real quantitative badges on `AlertDashboardItemDto`.
 - **Persistent 3-Tier Warning Escalation & Parent Counseling Confirmation (`SystemAlert.cs`, `PracticeDbContext.cs`, `PracticeFlow2SchemaEnsurer.cs`, `EarlyWarningsController.cs`, `EscalateAlertCommandHandler.cs`, `ConfirmCounselingCommandHandler.cs`, `ScheduleCounselingCommandHandler.cs`, `ResolveAlertCommandHandler.cs`)**: Added 10 columns (`escalated_at`, `escalated_by`, `escalation_notes`, `counseling_date`, `counseling_format`, `counseling_location`, `proposed_target_score`, `counseling_status`, `parent_confirmed_at`, `parent_notes`) to PostgreSQL `v_eval_practice."SystemAlerts"`, exposed `POST /api/practice/early-warnings/{alertId}/escalate` and `POST /api/practice/early-warnings/{alertId}/confirm-counseling` with Parent-Child gRPC ownership checks, and enforced explicit state transitions (`PENDING_PARENT_CONFIRM -> PARENT_CONFIRMED -> COMPLETED`).
 - **Parent Target-Child Resolution & Companion Analytics Alignment (`StudentAccessResolver.cs`, `ApiControllerBase.cs`, `EarlyWarningsController.cs`, `PredictionsController.cs`, `RoadmapsController.cs`, `GetParentDashboardQueryHandler.cs`, `ParentDashboardDtos.cs`)**: Fixed the gateway `X-User-Id`/JWT override where parent calls carrying `?studentId=` returned the parent's own empty records; enforced `IdentityGrpc.GetParentStudentsAsync` guardian verification (`403` for unrelated students), normalized case-insensitive `"PARENT"` role checks on counseling confirmation, exposed numeric `TargetScore` and real committed hours on `ChildAnalyticsDto`, and surfaced active `SystemAlerts` inside `AiParentAlerts`.
-- **Verification**: Expanded [`CoreFlow6PredictionTests.cs`](../V-Eval-Practice_Service.Tests/Features/Predictions/CoreFlow6PredictionTests.cs) and [`EarlyWarningCounselingTests.cs`](../V-Eval-Practice_Service.Tests/Features/EarlyWarnings/EarlyWarningCounselingTests.cs); `dotnet test V-Eval-Practice_Service.Tests.csproj` passed **82/82** tests (`0` failed, `0` skipped); `dotnet build V-Eval-Practice_Service.API.csproj` succeeded with **0 warnings and 0 errors**.
+- **PayOS SDK PascalCase Status Polling Reconciliation (`PayOsPaymentService.cs`, `GetPaymentStatusQuery.cs`)**: Normalized PayOS SDK v2 `PaymentLinkStatus` (`"Paid"` / `"Cancelled"` / `"Expired"`) via `.ToUpperInvariant()`, configured a service `User-Agent` header on the PayOS `HttpClient`, applied case-insensitive status matching in `GetPaymentStatusQueryHandler`, and aligned polling activation with `SelectBestClassByKMeansAsync` + `SyncStudentTargetScoreAsync` when local webhooks cannot reach `localhost`.
+- **Verification**: Expanded [`CoreFlow6PredictionTests.cs`](../V-Eval-Practice_Service.Tests/Features/Predictions/CoreFlow6PredictionTests.cs), [`EarlyWarningCounselingTests.cs`](../V-Eval-Practice_Service.Tests/Features/EarlyWarnings/EarlyWarningCounselingTests.cs), and [`TuitionQuoteAndFlow2Tests.cs`](../V-Eval-Practice_Service.Tests/Commands/Payments/TuitionQuoteAndFlow2Tests.cs); `dotnet test V-Eval-Practice_Service.Tests.csproj` passed **83/83** tests (`0` failed, `0` skipped); `dotnet build V-Eval-Practice_Service.API.csproj` succeeded with **0 warnings and 0 errors**.
 
 ---
 
 ## [05/12/2026] - Parallel Deduplicated Variant Fetching for SM-2 Daily Review (`GetDailyReviewQueryHandler`)
 
 - Replaced sequential per-item `GetMilestoneQuizReadOnlyAsync` gRPC calls inside `GetDailyReviewQueryHandler.cs` with deduplicated unique `SkillId` lookups executed in parallel (`SemaphoreSlim(6)` + `Task.WhenAll`), eliminating N+1 latency and preventing duplicate variant selection across due items sharing the same skill.
+
+---
+
+## [05/12/2026] - End-to-End 3-Tier AI Tutor Answer Report Workflow (`AiTutorWorkflowService`, `AiTutorController`, `AiTutorClient`)
+
+- **Real `interaction_id` SSE Propagation & Removal of Synthetic Report Fallbacks (`IAiTutorClient.cs`, `AiTutorClient.cs`, `AiTutorController.cs`)**:
+  - Updated `StreamSocraticGuidanceAsync` to forward `InteractionIdMarker` whenever the AI Engine `done` event supplies a persisted `interaction_id`, and updated `GetSocraticStreamAsync` to emit `data: {"interaction_id":"..."}` to Web Client. Removed the fake `REPORTED_LOCAL_FALLBACK` response in `ReportInteractionAsync` (returns `null` on upstream failure).
+- **Student/Class/Campus Context Enrichment & Role-Gated Moderation APIs (`AiTutorWorkflowService.cs`, `IClassEnrollmentRepository.cs`, `ClassEnrollmentRepository.cs`, `AiTutorController.cs`)**:
+  - Added batch `GetStudentClassContextsAsync` and extracted `AiTutorWorkflowService.GetEnrichedInteractionsAsync` to resolve `StudentName` via Identity gRPC and `ClassId`/`ClassName`/`CampusId` via PostgreSQL `ClassEnrollments` (preferring the caller teacher's assigned class when scoped to a teacher).
+  - Exposed `POST /api/practice/ai-tutor/interactions/{interactionId:guid}/teacher-handle` (`403` for student/parent callers), `manager-review` (`APPROVED`/`REJECTED` validation + `HasElevatedRole` guard), and `resolve` (`HasElevatedRole` guard).
+- **Verification**: Added [`AiTutorWorkflowTests.cs`](../V-Eval-Practice_Service.Tests/Features/AiTutor/AiTutorWorkflowTests.cs); `dotnet test V-Eval-Practice_Service.Tests.csproj` passed **87/87** tests (`0` failed, `0` skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` succeeded with **0 warnings and 0 errors**.
+
+---
+
+## [06/12/2026] - Simplified Tuition Quote Pricing: Elapsed-Session Deduction Only (`TuitionQuoteCalculator`)
+
+- **Removal of Mastery Exemption (`85%`) & Recorded Video (`20%`) Surcharges (`TuitionQuoteCalculator.cs`, `CreatePaymentLinkCommandHandler.cs`)**:
+  - Eliminated `ExemptSessions` calculation on `RemainingSessions` and `MakeupSessions` recorded video charges on `PassedSessions`, returning `ExemptSessions = 0`, `MakeupSessions = 0`, `MakeupUnitPrice = 0`, and empty `ExemptSkills`/`MakeupSkills` arrays while keeping existing database columns backwards-compatible.
+  - Enforced elapsed-session-only pricing: fresh cohorts (`0%`, `PassedSessions = 0`) bill full `` `UnitPrice * TotalSessions` `` (`DiscountAmount = 0`), active mid-cohorts (`<= 30%`) deduct elapsed sessions `` `UnitPrice * PassedSessions` `` and charge `` `UnitPrice * RemainingSessions` ``, and closed cohorts (`> 30%`) remain blocked with new-cohort redirection and K-Means class placement preserved.
+- **Verification**: Updated [`TuitionQuoteAndFlow2Tests.cs`](../V-Eval-Practice_Service.Tests/Commands/Payments/TuitionQuoteAndFlow2Tests.cs); `dotnet test V-Eval-Practice_Service.Tests.csproj` passed **87/87** tests (`0` failed, `0` skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` succeeded with **0 warnings and 0 errors**.
+
+---
+
+## [06/12/2026] - Class Heatmap-Aligned Micro-Group Clustering & Balanced K-Means (`MicroGroupDomainHelper`, `ClassMicroClusterer`)
+
+- **Single-Source Class Skill Scoping (`LoadScopedClassSkillProfilesAsync`, `AutoPartitionMicroGroupsCommandHandler.cs`, `GetClassMicroGroupsQueryHandler.cs`)**:
+  - Injected optional `IClassHeatmapRepository` into both handlers and resolved student skill profiles from `ClassSkillHeatmaps` supplemented by `LearningProfiles` strictly within the class's active `ClassHeatmapSummaries` skill set (falling back to domain-scoped `LearningProfiles` only when a class has no heatmap data yet), preventing off-class diagnostic/mock skills from distorting displayed member mastery or weak-topic tags.
+  - Updated `BuildGroupDtos` to filter stale `CommonWeakSkillIds` against `allowedClassSkillIds`, compute optional `FocusMastery` on `ClassGroupMemberDto` from each group's target weak skills while keeping domain-scoped overall `Mastery`, sort members ascending (`FocusMastery ?? Mastery`), and recompute authentic `< 0.50` focus tags when needed.
+- **Deterministic Balanced K-Means & Critical Deficit Attribution (`ClassMicroClusterer.cs`)**:
+  - Eliminated `Random(42)` seeding and missing-skill `0.50` bias (imputing missing entries from each student's measured baseline), replaced mean-only sorting with a two-tier remedial ordering (`ResolveWeakDeficit` > `0` ordered by deficit descending and `ResolveStudentMinSkill` ascending ahead of `>= 0.50` profiles ordered by baseline) plus per-skill `< 0.50` deficit dimensions in pairwise SSE-decreasing Balanced K-Means swaps preserving `[3..5]` station sizes, ordered groups from weakest (`Nhóm 01`) to strongest, and prioritized `< 0.50` struggling skills so high-tier groups (`>= 0.68`) do not hijack critical remedial topics.
+  - Enforced class-coverage gating (`minSampleForClassAlert = max(2, ceil(25% * N))`) across `GetClassHeatmapQueryHandler` (`heatmap:v3:`) and `ClassHeatmapAggregatorService` plus `sharedSkillThreshold` inside `ClassMicroClusterer` so sparse single-student `0%` columns stay capped at `WARNING_AMBER` without flooding `PedagogicalAlerts`, pushing real class bottlenecks out of the Top 8, or distorting group `FocusArea` titles.
+- **End-to-End Micro-Group Persistence & Worksheet Parity (`MoveMicroGroupMember`, `ScheduleMicroGroupRemedial`, `AssignGroupWorksheet`, `MicroGroupDomainHelper`)**:
+  - Added PostgreSQL-backed `POST /api/practice/classes/{classId}/micro-groups/move-member` (`MoveMicroGroupMemberCommandHandler` + `ClassGroupRepository.MoveMemberAsync`) so table transfers persist immediately in `ClassGroupMembers`.
+  - Extended `ClassGroup` and `PracticeFlow2SchemaEnsurer` with `remedial_schedule_json`, exposed `POST /api/practice/classes/{classId}/micro-groups/{groupId}/schedule` plus teacher/student `remedial-sessions` query endpoints to sync remedial tables across sessions/browsers.
+  - Aligned `FocusMastery` computation with the group's primary displayed focus topics (`Take(2)`) and exposed full `CommonWeakSkillNames`; added Heatmap class-skill fallback inside `AssignGroupWorksheetCommandHandler` when an advanced group has empty `CommonWeakSkillIds`.
+- **Verification**: Added regression tests in [`MicroGroupDomainScopingTests.cs`](../V-Eval-Practice_Service.Tests/Features/Classes/MicroGroupDomainScopingTests.cs); post-merge `dotnet test V-Eval-Practice_Service.Tests.csproj` passed **95/95** tests (`0` failed, `0` skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` succeeded with **0 errors** (1 pre-existing CS8601 warning in `GetPrescriptionSessionQueryHandler.cs`).
+
+---
+
+## [06/12/2026] - Early Warning Performance Optimization, Campus Roadmap Queue Fallback & Knapsack Prescription Persistence
+
+- **Campus-Scoped Roadmap Queue Fallback (`RoadmapApprovalWorkflow.cs`)**:
+  - Augmented `GetRoadmapReviewQueueQueryHandler` to resolve student `CampusId` via Identity gRPC (`GetStudentProfileAsync`) for students not yet assigned to a `ClassEnrollments` row, ensuring Academic Managers see all pending roadmaps belonging to their campus.
+- **Early Warning Dashboard Performance (`IScorePredictionRepository.cs`, `ScorePredictionRepository.cs`, `GetAlertsDashboardQueryHandler.cs`)**:
+  - Added batch `GetLatestByStudentIdsAsync` query to eliminate N+1 prediction reads, kept `PracticeDbContext` queries sequential for EF Core thread-safety, and parallelized Identity gRPC calls (`SemaphoreSlim(8)`).
+- **Knapsack Candidate Filtering, Distinct Session Resolution & History (`RecalculatePredictionCommandHandler.cs`, `GetPrescriptionSessionQueryHandler.cs`, `SubmitPrescriptionSessionCommandHandler.cs`, `SubmitPrescriptionSessionDtos.cs`, `GetStudentDashboardQueryHandler.cs`)**:
+  - Prioritized weak skills with `QuestionCount >= 2` in `BuildWeaknessCandidatesAsync`, updated `GetPrescriptionSessionQueryHandler` to avoid single-question cross-subject fallback loops by rotating distinct matching skills (`>= 2` questions), returned `QuestionResults` (`SelectedOption`, `CorrectOption`, `IsCorrect`, `Explanation`), and persisted `KNAPSACK_PRACTICE` submissions to `ExamSubmissions` (excluded from 1200-scale V-ACT forecast calculations).
+- **Verification**: `dotnet test --no-restore --verbosity minimal` passed **87/87** tests (`0` failed, `0` skipped).
+
+---
+
+## [06/12/2026] - Multi-Domain Class Visibility for 120-Question V-ACT Mock Exams (`MockExamRepository.cs`)
+
+- **Cross-Domain Teacher Mock Exam Lookup (`MockExamRepository.cs`)**:
+  - Updated `QueryMockSubmissionsAsync` so `MOCK_EXAM` submissions are matched whenever the student holds an active `ENROLLED` record in `targetClassIds` (`enrolledStudentIds.Contains(s.StudentId)`), rather than restricting non-null `EnrolledClassId` submissions to a single domain class. This allows teachers across all 4 V-ACT subject classes to review full 120-question mock exam attempts and proctoring status for their enrolled students.
+- **Verification**: `dotnet test` passed **95/95** tests (`0` failed, `0` skipped).
+
+---
+
+## [07/12/2026] - AI Tutor Interaction Privacy & Knowledge Graph RBAC Enforcement (`LOG-03`)
+
+- **Backend Teacher Scoping & Privacy Gate (`AiTutorController.cs`, `AiTutorWorkflowService.cs`)**:
+  - Blocked `IsStudentOnly` and `IsParent` callers with `403 Forbidden` on `GET /api/practice/ai-tutor/interactions`.
+  - Enforced `effectiveReportedOnly = isTeacherOnly || reportedOnly` and restricted teacher responses server-side to reported/handled interactions belonging strictly to students enrolled in that teacher's own classes, closing unreported chat exposure at the API layer.
+- **RBAC Proxies for Exemplar Override & Novel Trap Mutations (`IAiTutorClient.cs`, `AiTutorClient.cs`, `AiTutorWorkflowService.cs`, `AiTutorController.cs`)**:
+  - Added `POST /api/practice/ai-tutor/interactions/{interactionId:guid}/override-exemplar` and `POST .../add-trap` guarded by `caller.HasElevatedRole` (`403 Forbidden` otherwise) and input validation (`SubmitOverrideExemplarAsync`, `SubmitAddNewTrapAsync`) so Knowledge Graph writes route through authenticated Practice Service RBAC.
+- **Verification (`AiTutorWorkflowTests.cs`)**: `dotnet test --nologo` passed **97/97** tests (`0` failed, `0` skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` succeeded with **0 errors** (1 pre-existing CS8601 warning in `GetPrescriptionSessionQueryHandler.cs`).
+
+---
+
+## [08/12/2026] - Backend 5-Second Rapid-Guess Constraint Alignment for Diagnostic Submissions
+
+- **Shared Rapid-Guess Rule & DTO Telemetry (`DiagnosticRapidGuessRules.cs`, `DiagnosticSubmissionDtos.cs`)**:
+  - Added `DiagnosticRapidGuessRules` (`RapidGuessThresholdSeconds = 5`, `RapidGuessCorrectWeight = 0.25`) marking `IsRapidGuess = true` only when an option was selected in `< 5` seconds (preserving `IsRapidGuess = false` for unanswered/timed-out `0s` items), and unified `BuildSkillBreakdowns` across submission and query handlers.
+  - Added `QuestionResultDto.IsRapidGuess`, `SkillDiagnosticDto.RapidGuessCount`, `SubmitDiagnosticResponseDto.RapidGuessCount`, and `DiagnosticSubmissionSummaryDto.RapidGuessCount`.
+- **Mastery, Heatmap & Fallback Synchronization (`SubmitDiagnosticCommandHandler.cs`, `GetDiagnosticSubmissionById.cs`, `GetDiagnosticSubmissionsByStudent.cs`)**:
+  - Updated skill prior overrides (`LearningProfiles`), `ClassSkillHeatmaps`, `IsWeak` classification (`effectivePct < 60%`), `SkillPriors` reconstruction, and AI-offline `fallbackTheta0` calculation to weight rapid-guess correct answers at `0.25` instead of `1.00`, preventing rapid-guessed answers from inflating mastery or overriding the AI Engine's `a = 0.1` discount. Added a rapid-guess notice to `AiCommentary` whenever `RapidGuessCount > 0`.
+- **Verification (`DiagnosticRapidGuessTests.cs`)**: Added 8 unit test cases verifying the 5-second rule across `IsRapidGuess`, `SubmitDiagnosticCommandHandler`, and `GetDiagnosticSubmissionByIdHandler`; `dotnet test --no-restore --nologo` passed **105/105** tests (`0` failed, `0` skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` succeeded with **0 errors** (1 pre-existing CS8601 warning in `GetPrescriptionSessionQueryHandler.cs`).
+
+---
+
+## [09/12/2026] - End-to-End Per-Item IRT Discrimination (`item_discrimination_a`) Propagation & ZPD Logistic Metric Alignment
+
+- **gRPC & Diagnostic Ingestion Propagation (`content.proto`, `IContentGrpcClient.cs`, `ContentGrpcClient.cs`, `IAiDiagnosticClient.cs`, `SubmitDiagnosticCommandHandler.cs`, `GetDiagnosticSubmissionById.cs`)**:
+  - Extended `QuestionSummary`, `GetQuestionDetailResponse`, `QuestionAnswerKey`, and `QuizQuestionItem` with `item_discrimination_a` (bumping `ContentGrpcClient` `exam-keys` cache key to `:v2`) and forwarded real per-item discrimination values into `DiagnosticAnswerItemPayload` sent to AI Engine.
+- **ZPD & BKT Metric Unification (`ZpdQuestionSelector.cs`, `GetNextQuestionQueryHandler.cs`, `SubmitAnswerCommandHandler.cs`)**:
+  - Replaced hardcoded `1.20` and `bloomLevel >= 3 ? 1.35 : 1.20` placeholders with real Content `ItemDiscriminationA` (`[0.35, 2.50]` clamped), and removed the normal-ogive `1.7` multiplier from `ZpdQuestionSelector.CalculateIrt2PlProbability` so Flow 3 ZPD probabilities (`` `1 / (1 + e^(-a * (theta - b)))` ``) use the same Baker Logistic metric as `diagnostic_engine.py` and the 4 Director anchor tiers (`0.65 / 1.20 / 1.55 / 1.85`).
+- **Verification**: Added discrimination slope/selection assertions in [`ZpdQuestionSelectorTests.cs`](../V-Eval-Practice_Service.Tests/Adaptive/ZpdQuestionSelectorTests.cs) and payload forwarding assertion in [`DiagnosticRapidGuessTests.cs`](../V-Eval-Practice_Service.Tests/Features/DiagnosticSubmissions/DiagnosticRapidGuessTests.cs); `dotnet test --no-restore --nologo` passed **108/108** tests (`0` failed, `0` skipped) and isolated `V-Eval-Practice_Service.API` build succeeded with **0 Error(s)**.

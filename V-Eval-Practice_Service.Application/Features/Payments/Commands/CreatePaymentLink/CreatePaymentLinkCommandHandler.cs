@@ -74,7 +74,7 @@ public class CreatePaymentLinkCommandHandler : IRequestHandler<CreatePaymentLink
             return Result<CreatePaymentLinkResponseDto>.Failure(
                 Error.Validation(
                     "Payment.ZeroAmount",
-                    "Học sinh đã đạt mức làm chủ miễn toàn bộ các buổi của khóa học, không cần tạo link thanh toán PayOS."));
+                    "Khóa học không còn buổi học cần thanh toán để tạo liên kết PayOS."));
         }
 
         int? normalizedTargetScore = request.TargetScore is >= 400 and <= 1200
