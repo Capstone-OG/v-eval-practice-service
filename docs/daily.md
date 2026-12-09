@@ -1,5 +1,15 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - PRACTICE SERVICE
 
+## [09/12/2026] - Mở Rộng Lân Cận ±1 Trên DAG (`Tiên quyết → Lỗ hổng → Kế tiếp`) & Endpoint Đồ Thị DAG 2 Tầng (`GET /api/practice/roadmaps/my-roadmap/dag`)
+
+- **Mở Rộng Lân Cận ±1 Khi Sinh Lộ Trình ([`GenerateRoadmapCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/Roadmaps/Commands/GenerateRoadmap/GenerateRoadmapCommandHandler.cs))**:
+  - Với mỗi lỗ hổng phát hiện từ bài thi đầu vào 30 câu theo từng miền kiến thức, tự động lọc & kéo kèm **1 kỹ năng liền kề trước (Tiên quyết)** và **1 kỹ năng liền kề sau (Kế tiếp)** chưa đạt vững (`< 85%`), bảo vệ bằng **DFS Reachability Guard** chặn tuyệt đối mọi chu trình độ dài `2..N`, sắp xếp Topological Sort đúng thứ tự `Tiên quyết → Lỗ hổng → Kế tiếp`, rồi nối liền sang phần lộ trình chuẩn (`UNASSESSED`).
+- **Đồ Thị DAG 2 Tầng & Overlay Nhánh Ưu Tiên ([`GetMyRoadmapDagQuery.cs`](../V-Eval-Practice_Service.Application/Features/Roadmaps/Queries/GetMyRoadmapDag/GetMyRoadmapDagQuery.cs), [`GetMyRoadmapDagQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Roadmaps/Queries/GetMyRoadmapDag/GetMyRoadmapDagQueryHandler.cs), [`RoadmapsController.cs`](../V-Eval-Practice_Service.API/Controllers/RoadmapsController.cs))**:
+  - Mở endpoint `GET /api/practice/roadmaps/my-roadmap/dag` nạp toàn bộ khung kỹ năng & cạnh `SkillPrerequisites` từ DB2 (có `IMemoryCache`), xác minh vô chu trình bằng `TarjanCycleDetector`, chia nhánh Chương song song theo `(SubjectName, GradeLevel)`, đặt miền mặc định `MATH`, áp dụng Kahn `in-degree = 0` auto-unlock, chỉ gắn `PriorityRole` (`CORE` / `PREREQ` / `NEXT`) cho các kỹ năng chưa đạt `< 85%` và chặn tuyệt đối chu trình bằng `CanReach(tgt, src)`.
+- **Kiểm Thử**: `V-Eval-Practice_Service.Application` build (.NET 9) sạch **0 Warning(s), 0 Error(s)**.
+
+---
+
 ## [09/12/2026] - Truyền & Áp Dụng `item_discrimination_a` Thật Từ Content gRPC Vào Diagnostic IRT, ZPD & BKT
 
 - **Đồng Bộ gRPC & Diagnostic Payload ([`content.proto`](../V-Eval-Practice_Service.Infrastructure/Protos/content.proto), [`IContentGrpcClient.cs`](../V-Eval-Practice_Service.Application/Common/Interfaces/IContentGrpcClient.cs), [`ContentGrpcClient.cs`](../V-Eval-Practice_Service.Infrastructure/GrpcClients/ContentGrpcClient.cs), [`IAiDiagnosticClient.cs`](../V-Eval-Practice_Service.Application/Common/Interfaces/IAiDiagnosticClient.cs), [`SubmitDiagnosticCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/DiagnosticSubmissions/Commands/SubmitDiagnostic/SubmitDiagnosticCommandHandler.cs))**:
@@ -95,6 +105,7 @@
 - **Enrichment Danh Tính / Lớp / Cơ Sở & API Giáo Viên / Manager ([`AiTutorWorkflowService.cs`](../V-Eval-Practice_Service.Application/Features/AiTutor/AiTutorWorkflowService.cs), [`IClassEnrollmentRepository.cs`](../V-Eval-Practice_Service.Application/Common/Interfaces/Repositories/IClassEnrollmentRepository.cs), [`ClassEnrollmentRepository.cs`](../V-Eval-Practice_Service.Infrastructure/Persistence/Repositories/ClassEnrollmentRepository.cs), [`AiTutorController.cs`](../V-Eval-Practice_Service.API/Controllers/AiTutorController.cs))**:
   - Truy vấn batch tên học sinh qua Identity gRPC và lớp/cơ sở qua `GetStudentClassContextsAsync`; mở 3 endpoint `/interactions/{interactionId:guid}/teacher-handle` (`403` cho học sinh/phụ huynh), `/manager-review` và `/resolve` (`403` nếu không có `HasElevatedRole`).
 - **Kiểm Thử**: Bổ sung [`AiTutorWorkflowTests.cs`](../V-Eval-Practice_Service.Tests/Features/AiTutor/AiTutorWorkflowTests.cs); `dotnet test` đạt **87/87 Passed** (`0` Failed, `0` Skipped); `dotnet build V-Eval-Practice_Service.API.csproj` đạt **0 Warning(s), 0 Error(s)**.
+>>>>>>> origin/develop
 
 ---
 

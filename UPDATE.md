@@ -1,14 +1,10 @@
 # CẬP NHẬT TIẾN ĐỘ - V-EVAL PRACTICE SERVICE
 
-## [09/12/2026] - Truyền & Áp Dụng `item_discrimination_a` Thật Từ Content gRPC Vào Diagnostic IRT, ZPD & BKT
+## [09/12/2026] - Mở Rộng Lân Cận ±1 Trên DAG (`Tiên quyết → Lỗ hổng → Kế tiếp`), Endpoint DAG 2 Tầng & Đồng Bộ `origin/develop`
 
-- **gRPC Contract & DTO Chain ([`content.proto`](./V-Eval-Practice_Service.Infrastructure/Protos/content.proto), [`IContentGrpcClient.cs`](./V-Eval-Practice_Service.Application/Common/Interfaces/IContentGrpcClient.cs), [`ContentGrpcClient.cs`](./V-Eval-Practice_Service.Infrastructure/GrpcClients/ContentGrpcClient.cs), [`IAiDiagnosticClient.cs`](./V-Eval-Practice_Service.Application/Common/Interfaces/IAiDiagnosticClient.cs))**:
-  - Đồng bộ `double item_discrimination_a` trên `QuestionSummary`, `GetQuestionDetailResponse`, `QuestionAnswerKey`, `QuizQuestionItem` (nâng cache key `exam-keys` sang `:v2`).
-  - Forward `ItemDiscriminationA` từ Content gRPC qua `SubmitDiagnosticCommandHandler` (kèm `GetDiagnosticSubmissionById` & `QuestionResultDto`) sang AI Engine `/api/v1/diagnostic/analyze`.
-- **Thống Nhất Thang Logistic Baker Cho ZPD & BKT ([`ZpdQuestionSelector.cs`](./V-Eval-Practice_Service.Application/Common/Adaptive/ZpdQuestionSelector.cs), [`GetNextQuestionQueryHandler.cs`](./V-Eval-Practice_Service.Application/Features/Stages/Queries/GetNextQuestion/GetNextQuestionQueryHandler.cs), [`SubmitAnswerCommandHandler.cs`](./V-Eval-Practice_Service.Application/Features/Stages/Commands/SubmitAnswer/SubmitAnswerCommandHandler.cs))**:
-  - Thay `1.20` / `bloomLevel >= 3 ? 1.35 : 1.20` cứng bằng `ItemDiscriminationA` thật (kẹp `[0.35, 2.50]`) trong `GetNextQuestionQueryHandler` và `SubmitAnswerCommandHandler`.
-  - Đồng bộ `CalculateIrt2PlProbability` sang thang Logistic Baker `` `P = 1 / (1 + e^(-a * (theta - b)))` `` khớp 1:1 với `diagnostic_engine.py` của AI Engine và 4 mốc UI (`0.65 / 1.20 / 1.55 / 1.85`).
-- **Hợp Nhất `origin/develop` (`1074999` — [`MockExamRepository.cs`](./V-Eval-Practice_Service.Infrastructure/Persistence/Repositories/MockExamRepository.cs))**:
-  - Giữ toàn bộ phần hiển thị `MOCK_EXAM` 120 câu cho giảng viên 4 miền (`enrolledStudentIds.Contains(s.StudentId)`) kèm các module Flow 2/6 trước đó.
-- **Kiểm Thử ([`ZpdQuestionSelectorTests.cs`](./V-Eval-Practice_Service.Tests/Adaptive/ZpdQuestionSelectorTests.cs), [`DiagnosticRapidGuessTests.cs`](./V-Eval-Practice_Service.Tests/Features/DiagnosticSubmissions/DiagnosticRapidGuessTests.cs))**:
-  - `dotnet test --no-restore --nologo` đạt **108/108 Passed** (`0` Failed, `0` Skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` đạt **0 Error(s)** (`1` warning `CS8601` có sẵn tại `GetPrescriptionSessionQueryHandler.cs`).
+- **Mở rộng lân cận ±1 khi sinh lộ trình ([`GenerateRoadmapCommandHandler.cs`](./V-Eval-Practice_Service.Application/Features/Roadmaps/Commands/GenerateRoadmap/GenerateRoadmapCommandHandler.cs))**:
+  - Với mỗi kỹ năng hổng từ bài thi đầu vào 30 câu theo từng miền kiến thức, tự động lọc & kéo kèm **1 kỹ năng liền kề trước (Tiên quyết)** và **1 kỹ năng liền kề sau (Kế tiếp)** chưa đạt vững (`< 85%`), bảo vệ bằng **DFS Reachability Guard** chặn tuyệt đối mọi chu trình độ dài `2..N`, sắp xếp Topological Sort đúng thứ tự `Tiên quyết → Lỗ hổng → Kế tiếp`, rồi nối liền sang phần lộ trình chuẩn (`UNASSESSED`).
+- **Đồ thị DAG 2 tầng & Overlay nhánh ưu tiên ([`GetMyRoadmapDagQuery.cs`](./V-Eval-Practice_Service.Application/Features/Roadmaps/Queries/GetMyRoadmapDag/GetMyRoadmapDagQuery.cs), [`GetMyRoadmapDagQueryHandler.cs`](./V-Eval-Practice_Service.Application/Features/Roadmaps/Queries/GetMyRoadmapDag/GetMyRoadmapDagQueryHandler.cs), [`RoadmapsController.cs`](./V-Eval-Practice_Service.API/Controllers/RoadmapsController.cs))**:
+  - Mở endpoint `GET /api/practice/roadmaps/my-roadmap/dag` nạp toàn bộ khung kỹ năng & cạnh `SkillPrerequisites` từ DB2 (có `IMemoryCache`), xác minh vô chu trình bằng `TarjanCycleDetector`, chia nhánh Chương song song theo `(SubjectName, GradeLevel)`, mặc định miền `MATH`, chỉ gắn `PriorityRole` (`CORE` / `PREREQ` / `NEXT`) cho kỹ năng `< 85%` chưa hoàn thành và chặn vòng bằng `CanReach(tgt, src)`.
+- **Đồng bộ `origin/develop` (`8b3fb51`)**: giữ nguyên toàn bộ truyền `item_discrimination_a` IRT/ZPD/BKT và bộ kiểm thử.
+- **Kiểm thử**: `dotnet build` (.NET 9) sạch **0 Warning(s), 0 Error(s)**.
