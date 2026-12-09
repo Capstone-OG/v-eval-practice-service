@@ -1491,3 +1491,35 @@
 - **Cross-Domain Teacher Mock Exam Lookup (`MockExamRepository.cs`)**:
   - Updated `QueryMockSubmissionsAsync` so `MOCK_EXAM` submissions are matched whenever the student holds an active `ENROLLED` record in `targetClassIds` (`enrolledStudentIds.Contains(s.StudentId)`), rather than restricting non-null `EnrolledClassId` submissions to a single domain class. This allows teachers across all 4 V-ACT subject classes to review full 120-question mock exam attempts and proctoring status for their enrolled students.
 - **Verification**: `dotnet test` passed **95/95** tests (`0` failed, `0` skipped).
+
+---
+
+## [07/12/2026] - AI Tutor Interaction Privacy & Knowledge Graph RBAC Enforcement (`LOG-03`)
+
+- **Backend Teacher Scoping & Privacy Gate (`AiTutorController.cs`, `AiTutorWorkflowService.cs`)**:
+  - Blocked `IsStudentOnly` and `IsParent` callers with `403 Forbidden` on `GET /api/practice/ai-tutor/interactions`.
+  - Enforced `effectiveReportedOnly = isTeacherOnly || reportedOnly` and restricted teacher responses server-side to reported/handled interactions belonging strictly to students enrolled in that teacher's own classes, closing unreported chat exposure at the API layer.
+- **RBAC Proxies for Exemplar Override & Novel Trap Mutations (`IAiTutorClient.cs`, `AiTutorClient.cs`, `AiTutorWorkflowService.cs`, `AiTutorController.cs`)**:
+  - Added `POST /api/practice/ai-tutor/interactions/{interactionId:guid}/override-exemplar` and `POST .../add-trap` guarded by `caller.HasElevatedRole` (`403 Forbidden` otherwise) and input validation (`SubmitOverrideExemplarAsync`, `SubmitAddNewTrapAsync`) so Knowledge Graph writes route through authenticated Practice Service RBAC.
+- **Verification (`AiTutorWorkflowTests.cs`)**: `dotnet test --nologo` passed **97/97** tests (`0` failed, `0` skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` succeeded with **0 errors** (1 pre-existing CS8601 warning in `GetPrescriptionSessionQueryHandler.cs`).
+
+---
+
+## [08/12/2026] - Backend 5-Second Rapid-Guess Constraint Alignment for Diagnostic Submissions
+
+- **Shared Rapid-Guess Rule & DTO Telemetry (`DiagnosticRapidGuessRules.cs`, `DiagnosticSubmissionDtos.cs`)**:
+  - Added `DiagnosticRapidGuessRules` (`RapidGuessThresholdSeconds = 5`, `RapidGuessCorrectWeight = 0.25`) marking `IsRapidGuess = true` only when an option was selected in `< 5` seconds (preserving `IsRapidGuess = false` for unanswered/timed-out `0s` items), and unified `BuildSkillBreakdowns` across submission and query handlers.
+  - Added `QuestionResultDto.IsRapidGuess`, `SkillDiagnosticDto.RapidGuessCount`, `SubmitDiagnosticResponseDto.RapidGuessCount`, and `DiagnosticSubmissionSummaryDto.RapidGuessCount`.
+- **Mastery, Heatmap & Fallback Synchronization (`SubmitDiagnosticCommandHandler.cs`, `GetDiagnosticSubmissionById.cs`, `GetDiagnosticSubmissionsByStudent.cs`)**:
+  - Updated skill prior overrides (`LearningProfiles`), `ClassSkillHeatmaps`, `IsWeak` classification (`effectivePct < 60%`), `SkillPriors` reconstruction, and AI-offline `fallbackTheta0` calculation to weight rapid-guess correct answers at `0.25` instead of `1.00`, preventing rapid-guessed answers from inflating mastery or overriding the AI Engine's `a = 0.1` discount. Added a rapid-guess notice to `AiCommentary` whenever `RapidGuessCount > 0`.
+- **Verification (`DiagnosticRapidGuessTests.cs`)**: Added 8 unit test cases verifying the 5-second rule across `IsRapidGuess`, `SubmitDiagnosticCommandHandler`, and `GetDiagnosticSubmissionByIdHandler`; `dotnet test --no-restore --nologo` passed **105/105** tests (`0` failed, `0` skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` succeeded with **0 errors** (1 pre-existing CS8601 warning in `GetPrescriptionSessionQueryHandler.cs`).
+
+---
+
+## [09/12/2026] - End-to-End Per-Item IRT Discrimination (`item_discrimination_a`) Propagation & ZPD Logistic Metric Alignment
+
+- **gRPC & Diagnostic Ingestion Propagation (`content.proto`, `IContentGrpcClient.cs`, `ContentGrpcClient.cs`, `IAiDiagnosticClient.cs`, `SubmitDiagnosticCommandHandler.cs`, `GetDiagnosticSubmissionById.cs`)**:
+  - Extended `QuestionSummary`, `GetQuestionDetailResponse`, `QuestionAnswerKey`, and `QuizQuestionItem` with `item_discrimination_a` (bumping `ContentGrpcClient` `exam-keys` cache key to `:v2`) and forwarded real per-item discrimination values into `DiagnosticAnswerItemPayload` sent to AI Engine.
+- **ZPD & BKT Metric Unification (`ZpdQuestionSelector.cs`, `GetNextQuestionQueryHandler.cs`, `SubmitAnswerCommandHandler.cs`)**:
+  - Replaced hardcoded `1.20` and `bloomLevel >= 3 ? 1.35 : 1.20` placeholders with real Content `ItemDiscriminationA` (`[0.35, 2.50]` clamped), and removed the normal-ogive `1.7` multiplier from `ZpdQuestionSelector.CalculateIrt2PlProbability` so Flow 3 ZPD probabilities (`` `1 / (1 + e^(-a * (theta - b)))` ``) use the same Baker Logistic metric as `diagnostic_engine.py` and the 4 Director anchor tiers (`0.65 / 1.20 / 1.55 / 1.85`).
+- **Verification**: Added discrimination slope/selection assertions in [`ZpdQuestionSelectorTests.cs`](../V-Eval-Practice_Service.Tests/Adaptive/ZpdQuestionSelectorTests.cs) and payload forwarding assertion in [`DiagnosticRapidGuessTests.cs`](../V-Eval-Practice_Service.Tests/Features/DiagnosticSubmissions/DiagnosticRapidGuessTests.cs); `dotnet test --no-restore --nologo` passed **108/108** tests (`0` failed, `0` skipped) and isolated `V-Eval-Practice_Service.API` build succeeded with **0 Error(s)**.

@@ -264,6 +264,7 @@ public class AiTutorController : ApiControllerBase
     /// </summary>
     [HttpGet("interactions")]
     [ProducesResponseType(typeof(IReadOnlyList<TutorInteractionItemDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> GetInteractionsAsync(
         [FromQuery] bool reportedOnly = false,
         [FromQuery] int limit = 50,
@@ -271,11 +272,21 @@ public class AiTutorController : ApiControllerBase
         CancellationToken cancellationToken = default)
     {
         var caller = ResolveCallerContext();
+        if (caller.IsStudentOnly || caller.IsParent)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                error = "Học sinh và Phụ huynh không có quyền truy cập dữ liệu kiểm duyệt Gia sư AI."
+            });
+        }
+
+        // Giáo viên chỉ được phép xem tương tác đã bị học sinh báo cáo thuộc lớp mình phụ trách
+        var effectiveReportedOnly = caller.IsTeacherOnly || reportedOnly;
         var enriched = await AiTutorWorkflowService.GetEnrichedInteractionsAsync(
             _aiTutorClient,
             _identityGrpcClient,
             _classEnrollmentRepository,
-            reportedOnly,
+            effectiveReportedOnly,
             limit,
             offset,
             caller.IsTeacherOnly,
@@ -409,6 +420,97 @@ public class AiTutorController : ApiControllerBase
         return Ok(result);
     }
 
+    /// <summary>
+    /// Quản lý / Giám đốc ghi đè lời giải mẫu chuẩn (Golden Exemplar) trực tiếp vào Knowledge Graph (có kiểm tra RBAC).
+    /// </summary>
+    [HttpPost("interactions/{interactionId:guid}/override-exemplar")]
+    [ProducesResponseType(typeof(OverrideExemplarResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public async Task<IActionResult> OverrideExemplarAsync(
+        Guid interactionId,
+        [FromBody] OverrideExemplarApiRequest request,
+        CancellationToken cancellationToken)
+    {
+        var caller = ResolveCallerContext();
+        if (!caller.HasElevatedRole)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                error = "Chỉ Quản lý đào tạo hoặc Giám đốc mới có quyền cập nhật trực tiếp Lời giải mẫu vào Knowledge Graph."
+            });
+        }
+
+        var (isValid, result) = await AiTutorWorkflowService.SubmitOverrideExemplarAsync(
+            _aiTutorClient,
+            interactionId,
+            request.GoldenSolution,
+            request.QuestionLatex,
+            request.CorrectOption,
+            request.ExplanationSteps,
+            request.ArchetypePatternId,
+            cancellationToken);
+
+        if (!isValid)
+        {
+            return BadRequest(new { error = "Lời giải mẫu chuẩn phải có ít nhất 5 ký tự." });
+        }
+
+        if (result == null)
+        {
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = "Không thể lưu Lời giải mẫu lên AI Tutor Engine." });
+        }
+
+        return Ok(result);
+    }
+
+    /// <summary>
+    /// Quản lý / Giám đốc thêm Bẫy tư duy mới (Cognitive Trap) trực tiếp vào Knowledge Graph (có kiểm tra RBAC).
+    /// </summary>
+    [HttpPost("interactions/{interactionId:guid}/add-trap")]
+    [ProducesResponseType(typeof(AddNewTrapResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public async Task<IActionResult> AddNewTrapAsync(
+        Guid interactionId,
+        [FromBody] AddNewTrapApiRequest request,
+        CancellationToken cancellationToken)
+    {
+        var caller = ResolveCallerContext();
+        if (!caller.HasElevatedRole)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                error = "Chỉ Quản lý đào tạo hoặc Giám đốc mới có quyền bổ sung trực tiếp Bẫy tư duy vào Knowledge Graph."
+            });
+        }
+
+        var (isValid, result) = await AiTutorWorkflowService.SubmitAddNewTrapAsync(
+            _aiTutorClient,
+            interactionId,
+            request.TrapName,
+            request.MisconceptionExplanation,
+            request.SocraticHint,
+            request.WrongOption,
+            request.TrapCode,
+            request.ArchetypePatternId,
+            cancellationToken);
+
+        if (!isValid)
+        {
+            return BadRequest(new { error = "Vui lòng nhập đầy đủ Tên bẫy, Giải thích hiểu lầm và Câu gợi mở Socratic hợp lệ." });
+        }
+
+        if (result == null)
+        {
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = "Không thể bổ sung Bẫy tư duy lên AI Tutor Engine." });
+        }
+
+        return Ok(result);
+    }
+
     private string ResolveCallerDisplayName(string? explicitName, string fallback)
     {
         if (!string.IsNullOrWhiteSpace(explicitName))
@@ -462,6 +564,23 @@ public record ResolveInteractionApiRequest(
     string? Notes = null,
     Guid? ReviewerId = null,
     string? ReviewerName = null
+);
+
+public record OverrideExemplarApiRequest(
+    string GoldenSolution,
+    string? QuestionLatex = null,
+    string? CorrectOption = null,
+    List<string>? ExplanationSteps = null,
+    Guid? ArchetypePatternId = null
+);
+
+public record AddNewTrapApiRequest(
+    string TrapName,
+    string MisconceptionExplanation,
+    string SocraticHint,
+    string? WrongOption = null,
+    string? TrapCode = null,
+    Guid? ArchetypePatternId = null
 );
 
 /// <summary>

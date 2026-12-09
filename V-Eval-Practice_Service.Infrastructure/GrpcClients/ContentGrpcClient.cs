@@ -41,7 +41,7 @@ public class ContentGrpcClient : IContentGrpcClient
         Guid examId,
         CancellationToken ct = default)
     {
-        var cacheKey = $"practice:grpc:content:exam-keys:{examId:N}:v1";
+        var cacheKey = $"practice:grpc:content:exam-keys:{examId:N}:v2";
         if (_cache.TryGetValue(cacheKey, out IReadOnlyDictionary<Guid, ExamQuestionKeyDto>? cached) && cached != null)
         {
             return cached;
@@ -81,7 +81,8 @@ public class ContentGrpcClient : IContentGrpcClient
                         key.DomainCode,
                         key.SubjectName,
                         key.ChapterName,
-                        key.LessonName
+                        key.LessonName,
+                        key.ItemDiscriminationA > 0 ? Math.Clamp(key.ItemDiscriminationA, 0.35, 2.50) : 1.20
                     );
                 }
             }
@@ -256,7 +257,8 @@ public class ContentGrpcClient : IContentGrpcClient
                         SkillName: q.SkillName,
                         PassageTitle: q.PassageTitle ?? string.Empty,
                         PassageContent: q.PassageContent ?? string.Empty,
-                        PassageImageUrl: q.PassageImageUrl ?? string.Empty
+                        PassageImageUrl: q.PassageImageUrl ?? string.Empty,
+                        ItemDiscriminationA: q.ItemDiscriminationA > 0 ? Math.Clamp(q.ItemDiscriminationA, 0.35, 2.50) : 1.20
                     ));
                 }
             }
@@ -319,7 +321,8 @@ public class ContentGrpcClient : IContentGrpcClient
                 DomainId: response.DomainId,
                 DomainName: response.DomainName,
                 DomainCode: response.DomainCode,
-                SubjectName: response.SubjectName
+                SubjectName: response.SubjectName,
+                ItemDiscriminationA: response.ItemDiscriminationA > 0 ? Math.Clamp(response.ItemDiscriminationA, 0.35, 2.50) : 1.20
             );
         }
         catch (Exception ex)

@@ -26,7 +26,9 @@ public static class AiTutorWorkflowService
         ILogger? logger,
         CancellationToken cancellationToken)
     {
-        var rawItems = await aiTutorClient.GetInteractionsAsync(reportedOnly, limit, offset, cancellationToken);
+        // Giáo viên chỉ được phép truy vấn các tương tác đã báo cáo/xử lý (ẩn hoàn toàn chat thường)
+        var effectiveReportedOnly = isTeacherOnly || reportedOnly;
+        var rawItems = await aiTutorClient.GetInteractionsAsync(effectiveReportedOnly, limit, offset, cancellationToken);
         if (rawItems.Count == 0)
         {
             return rawItems;
@@ -80,7 +82,14 @@ public static class AiTutorWorkflowService
                     : g.First()
             );
 
-        return rawItems.Select(item =>
+        var teacherStudentIds = isTeacherOnly && callerUserId != Guid.Empty && classEnrollmentRepository != null
+            ? classContexts
+                .Where(c => c.TeacherId == callerUserId)
+                .Select(c => c.StudentId)
+                .ToHashSet()
+            : null;
+
+        var enriched = rawItems.Select(item =>
         {
             Guid.TryParse(item.StudentId, out var sid);
             var resolvedName = sid != Guid.Empty && studentNames.TryGetValue(sid, out var n) && !string.IsNullOrWhiteSpace(n)
@@ -105,7 +114,30 @@ public static class AiTutorWorkflowService
                 ClassName = resolvedClassName,
                 CampusId = resolvedCampusId
             };
-        }).ToList();
+        });
+
+        if (isTeacherOnly)
+        {
+            enriched = enriched.Where(item =>
+            {
+                var hasReportOrWorkflow = item.StudentReported
+                    || !string.IsNullOrWhiteSpace(item.WorkflowStatus)
+                    || !string.IsNullOrWhiteSpace(item.MentorResolution);
+                if (!hasReportOrWorkflow)
+                {
+                    return false;
+                }
+
+                if (teacherStudentIds != null)
+                {
+                    return Guid.TryParse(item.StudentId, out var sid) && teacherStudentIds.Contains(sid);
+                }
+
+                return true;
+            });
+        }
+
+        return enriched.ToList();
     }
 
     public static Task<InteractionWorkflowResponseDto?> SubmitTeacherHandlingAsync(
@@ -188,6 +220,66 @@ public static class AiTutorWorkflowService
         );
 
         return aiTutorClient.ResolveInteractionAsync(interactionId, payload, cancellationToken);
+    }
+
+    public static async Task<(bool IsValid, OverrideExemplarResponseDto? Result)> SubmitOverrideExemplarAsync(
+        IAiTutorClient aiTutorClient,
+        Guid interactionId,
+        string? goldenSolution,
+        string? questionLatex,
+        string? correctOption,
+        List<string>? explanationSteps,
+        Guid? archetypePatternId,
+        CancellationToken cancellationToken)
+    {
+        var cleanSolution = (goldenSolution ?? string.Empty).Trim();
+        if (cleanSolution.Length < 5)
+        {
+            return (false, null);
+        }
+
+        var payload = new OverrideExemplarRequestPayload(
+            GoldenSolution: cleanSolution,
+            QuestionLatex: string.IsNullOrWhiteSpace(questionLatex) ? null : questionLatex.Trim(),
+            CorrectOption: string.IsNullOrWhiteSpace(correctOption) ? null : correctOption.Trim().ToUpperInvariant(),
+            ExplanationSteps: explanationSteps ?? new List<string>(),
+            ArchetypePatternId: archetypePatternId.HasValue && archetypePatternId.Value != Guid.Empty ? archetypePatternId : null
+        );
+
+        var result = await aiTutorClient.OverrideExemplarAsync(interactionId, payload, cancellationToken);
+        return (true, result);
+    }
+
+    public static async Task<(bool IsValid, AddNewTrapResponseDto? Result)> SubmitAddNewTrapAsync(
+        IAiTutorClient aiTutorClient,
+        Guid interactionId,
+        string? trapName,
+        string? misconceptionExplanation,
+        string? socraticHint,
+        string? wrongOption,
+        string? trapCode,
+        Guid? archetypePatternId,
+        CancellationToken cancellationToken)
+    {
+        var cleanName = (trapName ?? string.Empty).Trim();
+        var cleanMisconception = (misconceptionExplanation ?? string.Empty).Trim();
+        var cleanHint = (socraticHint ?? string.Empty).Trim();
+        if (cleanName.Length < 2 || cleanMisconception.Length < 5 || cleanHint.Length < 5)
+        {
+            return (false, null);
+        }
+
+        var payload = new AddNewTrapRequestPayload(
+            TrapName: cleanName,
+            MisconceptionExplanation: cleanMisconception,
+            SocraticHint: cleanHint,
+            WrongOption: string.IsNullOrWhiteSpace(wrongOption) ? null : wrongOption.Trim().ToUpperInvariant(),
+            TrapCode: string.IsNullOrWhiteSpace(trapCode) ? null : trapCode.Trim(),
+            ArchetypePatternId: archetypePatternId.HasValue && archetypePatternId.Value != Guid.Empty ? archetypePatternId : null
+        );
+
+        var result = await aiTutorClient.AddNewTrapAsync(interactionId, payload, cancellationToken);
+        return (true, result);
     }
 }
 
