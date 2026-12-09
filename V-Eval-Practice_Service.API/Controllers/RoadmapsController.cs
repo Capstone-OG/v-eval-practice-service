@@ -9,6 +9,7 @@ using V_Eval_Practice_Service.Application.Features.Roadmaps.Approval;
 using V_Eval_Practice_Service.Application.Features.Roadmaps.Commands.GenerateRoadmap;
 using V_Eval_Practice_Service.Application.Features.Roadmaps.DTOs;
 using V_Eval_Practice_Service.Application.Features.Roadmaps.Queries.GetMyRoadmap;
+using V_Eval_Practice_Service.Application.Features.Roadmaps.Queries.GetMyRoadmapDag;
 using V_Eval_Practice_Service.Application.Features.Roadmaps.Queries.GetRoadmapNodeDetail;
 
 namespace V_Eval_Practice_Service.API.Controllers;
@@ -94,6 +95,36 @@ public class RoadmapsController : ApiControllerBase
         }
 
         var result = await Mediator.Send(new GetMyRoadmapQuery(targetStudentId));
+        return HandleResult(result);
+    }
+
+    /// <summary>
+    /// Tra cứu đồ thị tiên quyết DAG phân cấp 2 tầng (Tổng quan Chương -> Chi tiết Kỹ năng) từ toàn bộ khung DB2 + tiến độ DB3
+    /// </summary>
+    [HttpGet("my-roadmap/dag")]
+    [ProducesResponseType(typeof(RoadmapDagResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> GetMyRoadmapDag(
+        [FromQuery] Guid? studentId,
+        [FromQuery] string? domain = null,
+        [FromQuery] string? chapterKey = null,
+        [FromQuery] string? mode = "curriculum")
+    {
+        var (isAuthorized, targetStudentId) = await ResolveTargetStudentIdAsync(studentId, HttpContext.RequestAborted);
+        if (!isAuthorized)
+        {
+            return HandleResult(Result<RoadmapDagResponseDto>.Failure(
+                Error.Forbidden("Auth.StudentAccessDenied", "Bạn không có quyền xem đồ thị DAG của học sinh này.")));
+        }
+
+        if (targetStudentId == Guid.Empty)
+        {
+            return HandleResult(Result<RoadmapDagResponseDto>.Failure(
+                Error.Unauthorized("Auth.StudentIdRequired", "Không tìm thấy định danh học sinh (X-User-Id header hoặc query parameter studentId).")));
+        }
+
+        var result = await Mediator.Send(new GetMyRoadmapDagQuery(targetStudentId, domain, chapterKey, mode));
         return HandleResult(result);
     }
 
