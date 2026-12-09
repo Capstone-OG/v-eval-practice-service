@@ -1486,6 +1486,14 @@
 
 ---
 
+## [06/12/2026] - Multi-Domain Class Visibility for 120-Question V-ACT Mock Exams (`MockExamRepository.cs`)
+
+- **Cross-Domain Teacher Mock Exam Lookup (`MockExamRepository.cs`)**:
+  - Updated `QueryMockSubmissionsAsync` so `MOCK_EXAM` submissions are matched whenever the student holds an active `ENROLLED` record in `targetClassIds` (`enrolledStudentIds.Contains(s.StudentId)`), rather than restricting non-null `EnrolledClassId` submissions to a single domain class. This allows teachers across all 4 V-ACT subject classes to review full 120-question mock exam attempts and proctoring status for their enrolled students.
+- **Verification**: `dotnet test` passed **95/95** tests (`0` failed, `0` skipped).
+
+---
+
 ## [07/12/2026] - AI Tutor Interaction Privacy & Knowledge Graph RBAC Enforcement (`LOG-03`)
 
 - **Backend Teacher Scoping & Privacy Gate (`AiTutorController.cs`, `AiTutorWorkflowService.cs`)**:
@@ -1504,7 +1512,7 @@
   - Added `QuestionResultDto.IsRapidGuess`, `SkillDiagnosticDto.RapidGuessCount`, `SubmitDiagnosticResponseDto.RapidGuessCount`, and `DiagnosticSubmissionSummaryDto.RapidGuessCount`.
 - **Mastery, Heatmap & Fallback Synchronization (`SubmitDiagnosticCommandHandler.cs`, `GetDiagnosticSubmissionById.cs`, `GetDiagnosticSubmissionsByStudent.cs`)**:
   - Updated skill prior overrides (`LearningProfiles`), `ClassSkillHeatmaps`, `IsWeak` classification (`effectivePct < 60%`), `SkillPriors` reconstruction, and AI-offline `fallbackTheta0` calculation to weight rapid-guess correct answers at `0.25` instead of `1.00`, preventing rapid-guessed answers from inflating mastery or overriding the AI Engine's `a = 0.1` discount. Added a rapid-guess notice to `AiCommentary` whenever `RapidGuessCount > 0`.
-- **Verification (`DiagnosticRapidGuessTests.cs`)**: Added 8 unit test cases verifying the 5-second rule across `IsRapidGuess`, `SubmitDiagnosticCommandHandler`, and `GetDiagnosticSubmissionByIdHandler`; `dotnet test --no-restore --nologo` passed **105/105** tests (`0` failed, `0` skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` to a scratch output path (default `bin` locked by running PID `13188`) succeeded with **0 errors** (1 pre-existing CS8601 warning in `GetPrescriptionSessionQueryHandler.cs`).
+- **Verification (`DiagnosticRapidGuessTests.cs`)**: Added 8 unit test cases verifying the 5-second rule across `IsRapidGuess`, `SubmitDiagnosticCommandHandler`, and `GetDiagnosticSubmissionByIdHandler`; `dotnet test --no-restore --nologo` passed **105/105** tests (`0` failed, `0` skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` succeeded with **0 errors** (1 pre-existing CS8601 warning in `GetPrescriptionSessionQueryHandler.cs`).
 
 ---
 

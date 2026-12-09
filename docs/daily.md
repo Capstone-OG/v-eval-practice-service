@@ -22,7 +22,7 @@
   - Sửa bước cập nhật `LearningProfiles`, `ClassSkillHeatmaps`, `IsWeak` và `SkillPriors`: câu làm đúng trong `< 5s` chỉ nhận trọng số `0.25` thay vì `1.00`, tránh việc ghi đè ngược `P(L0)` từ AI Engine và ngăn câu khoanh bừa đạt ngưỡng `MASTERED`.
   - Cập nhật `fallbackTheta0` khi AI Engine gián đoạn sử dụng `ComputeEffectiveCorrectRatio` và bổ sung cảnh báo trong `AiCommentary` khi phát hiện `RapidGuessCount > 0`.
 - **Kiểm Thử ([`DiagnosticRapidGuessTests.cs`](../V-Eval-Practice_Service.Tests/Features/DiagnosticSubmissions/DiagnosticRapidGuessTests.cs))**:
-  - Bổ sung unit test cho `IsRapidGuess`, `SubmitDiagnosticCommandHandler` và `GetDiagnosticSubmissionByIdHandler`; `dotnet test` đạt **105/105 Passed** (`0` Failed, `0` Skipped), `dotnet build V-Eval-Practice_Service.API.csproj` (out-of-place scratch dir vì `V-Eval-Practice_Service.API` PID `13188` đang chạy khóa bin) đạt **0 Error(s)** (1 warning `CS8601` có sẵn tại `GetPrescriptionSessionQueryHandler.cs`).
+  - Bổ sung unit test cho `IsRapidGuess`, `SubmitDiagnosticCommandHandler` và `GetDiagnosticSubmissionByIdHandler`; `dotnet test` đạt **105/105 Passed** (`0` Failed, `0` Skipped), `dotnet build V-Eval-Practice_Service.API.csproj` đạt **0 Error(s)** (1 warning `CS8601` có sẵn tại `GetPrescriptionSessionQueryHandler.cs`).
 
 ---
 
@@ -35,6 +35,14 @@
   - Bổ sung `POST /api/practice/ai-tutor/interactions/{interactionId:guid}/override-exemplar` và `POST .../add-trap` kiểm tra bắt buộc `caller.HasElevatedRole` (`403` cho giáo viên/học sinh/phụ huynh) và validate payload đầu vào trước khi chuyển tiếp sang AI Engine.
 - **Kiểm Thử ([`AiTutorWorkflowTests.cs`](../V-Eval-Practice_Service.Tests/Features/AiTutor/AiTutorWorkflowTests.cs))**:
   - Bổ sung 2 test mới (`GetEnrichedInteractions_WhenTeacherOnly_ShouldForceReportedOnlyAndFilterOutUnreportedOrOtherClassStudents`, `SubmitOverrideExemplarAndAddNewTrap_ShouldValidateAndForwardPayloads`); `dotnet test --nologo` đạt **97/97 Passed** (`0` Failed, `0` Skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` đạt **0 Error(s)** (1 warning `CS8601` có sẵn).
+
+---
+
+## [06/12/2026] - Mở Rộng Hiển Thị Thi Thử V-ACT 120 Câu Cho Giảng Viên 4 Miền
+
+- **Truy Vấn Thi Thử Theo Học Sinh Đang `ENROLLED` ([`MockExamRepository.cs`](../V-Eval-Practice_Service.Infrastructure/Persistence/Repositories/MockExamRepository.cs))**:
+  - Sửa điều kiện lọc `QueryMockSubmissionsAsync` từ `(!s.EnrolledClassId.HasValue && enrolledStudentIds.Contains(s.StudentId))` sang `enrolledStudentIds.Contains(s.StudentId)` để cả 4 giảng viên các lớp miền mà học sinh đang ghi danh (`ENROLLED`) đều xem được bài `MOCK_EXAM` 120 câu (thay vì chỉ hiển thị cho 1 lớp duy nhất gắn trong `EnrolledClassId`).
+- **Kiểm Thử**: `dotnet test` đạt **95/95 Passed** (`0` Failed, `0` Skipped).
 
 ---
 
