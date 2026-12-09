@@ -72,16 +72,22 @@ public class GetMockExamDetailQueryHandler : IRequestHandler<GetMockExamDetailQu
 
         var deduplicatedAnswers = DeduplicateAnswers(submission.Answers);
 
-        var answerDtos = deduplicatedAnswers
-            .Select((a, idx) =>
+        var savedAnswers = deduplicatedAnswers.ToDictionary(a => a.QuestionId);
+        // Review the complete exam, including questions absent from legacy submissions.
+        var questionIds = (answerKeys?.Keys ?? Enumerable.Empty<Guid>())
+            .Union(savedAnswers.Keys)
+            .ToList();
+        var answerDtos = questionIds
+            .Select((questionId, idx) =>
             {
                 ExamQuestionKeyDto? keyInfo = null;
-                answerKeys?.TryGetValue(a.QuestionId, out keyInfo);
+                answerKeys?.TryGetValue(questionId, out keyInfo);
+                savedAnswers.TryGetValue(questionId, out var a);
                 return new MockExamAnswerDetailDto(
-                    QuestionId: a.QuestionId,
-                    SelectedOption: a.SelectedOption,
-                    IsCorrect: a.IsCorrect,
-                    TimeSpentSeconds: a.TimeSpentSeconds,
+                    QuestionId: questionId,
+                    SelectedOption: a?.SelectedOption,
+                    IsCorrect: a?.IsCorrect ?? false,
+                    TimeSpentSeconds: a?.TimeSpentSeconds ?? 0,
                     CorrectOption: keyInfo?.CorrectOption,
                     QuestionOrder: keyInfo?.QuestionOrder > 0 ? keyInfo.QuestionOrder : idx + 1,
                     Content: keyInfo?.Content,
@@ -89,7 +95,13 @@ public class GetMockExamDetailQueryHandler : IRequestHandler<GetMockExamDetailQu
                     Explanation: keyInfo?.Explanation,
                     SkillName: keyInfo?.SkillName,
                     PassageTitle: keyInfo?.PassageTitle,
-                    PassageContent: keyInfo?.PassageContent
+                    PassageContent: keyInfo?.PassageContent,
+                    SkillId: keyInfo?.SkillId,
+                    DomainId: keyInfo?.DomainId,
+                    DomainName: keyInfo?.DomainName,
+                    DomainCode: keyInfo?.DomainCode,
+                    SubjectName: keyInfo?.SubjectName,
+                    HasRecordedAnswer: a != null
                 );
             })
             .OrderBy(a => a.QuestionOrder)
@@ -108,7 +120,7 @@ public class GetMockExamDetailQueryHandler : IRequestHandler<GetMockExamDetailQu
             submission.ExamType,
             submission.TotalScore,
             submission.TotalCorrect,
-            submission.TotalQuestions,
+            Math.Max(submission.TotalQuestions, answerDtos.Count),
             submission.TotalTimeSpentSeconds,
             submission.StartedAt,
             submission.CompletedAt,

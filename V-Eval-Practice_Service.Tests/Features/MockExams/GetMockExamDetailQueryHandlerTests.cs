@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -15,6 +16,45 @@ namespace V_Eval_Practice_Service.Tests.Features.MockExams;
 
 public class GetMockExamDetailQueryHandlerTests
 {
+    [Fact]
+    public async Task Handle_LegacyThirtyAnswers_ReturnsAll120QuestionsWithoutInventingAnswersOrChangingScore()
+    {
+        var submissionId = Guid.NewGuid();
+        var examId = Guid.NewGuid();
+        var keys = Enumerable.Range(1, 120).Select(i => new ExamQuestionKeyDto(
+            Guid.NewGuid(), i, "A", Guid.NewGuid().ToString(), 2, DomainCode: "DOM_LANG"))
+            .ToDictionary(k => k.QuestionId);
+        var submission = new ExamSubmission
+        {
+            SubmissionId = submissionId, ExamId = examId, StudentId = Guid.NewGuid(),
+            ExamType = "MOCK_EXAM", TotalQuestions = 30, TotalCorrect = 22, TotalScore = 880,
+            Answers = keys.Values.Take(30).Select(k => new SubmissionAnswer
+            {
+                AnswerId = Guid.NewGuid(), QuestionId = k.QuestionId,
+                SelectedOption = "A", IsCorrect = k.QuestionOrder <= 22
+            }).ToList()
+        };
+        var repo = new Mock<IMockExamRepository>();
+        repo.Setup(r => r.GetByIdWithDetailsAsync(submissionId, It.IsAny<CancellationToken>())).ReturnsAsync(submission);
+        var content = new Mock<IContentGrpcClient>();
+        content.Setup(c => c.GetExamAnswerKeysAsync(examId, It.IsAny<CancellationToken>())).ReturnsAsync(keys);
+        var identity = new Mock<IIdentityGrpcClient>();
+        identity.Setup(i => i.GetStudentNamesAsync(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<Guid, string>());
+        var handler = new GetMockExamDetailQueryHandler(repo.Object, content.Object, identity.Object,
+            NullLogger<GetMockExamDetailQueryHandler>.Instance);
+        var result = await handler.Handle(new GetMockExamDetailQuery(submissionId), CancellationToken.None);
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.TotalQuestions.Should().Be(120);
+        result.Value.Answers.Should().HaveCount(120);
+        result.Value.Answers.Count(a => a.HasRecordedAnswer).Should().Be(30);
+        result.Value.Answers.Where(a => !a.HasRecordedAnswer).Should().OnlyContain(a => a.SelectedOption == null && !a.IsCorrect);
+        result.Value.TotalScore.Should().Be(880);
+        result.Value.TotalCorrect.Should().Be(22);
+        submission.Answers.Should().HaveCount(30);
+        submission.TotalQuestions.Should().Be(30);
+    }
+
     [Fact]
     public async Task Handle_WhenSubmissionContainsDuplicateAnswerRows_DeduplicatesByQuestionIdAndIncludesPassages()
     {
@@ -51,7 +91,7 @@ public class GetMockExamDetailQueryHandlerTests
         contentMock.Setup(c => c.GetExamAnswerKeysAsync(examId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Dictionary<Guid, ExamQuestionKeyDto>
             {
-                [q1] = new(q1, 1, "A", Guid.NewGuid().ToString(), 2, "Kỹ năng 1", "", "", "Nội dung 1", new[] { "Opt A", "Opt B" }, "Giải thích 1", "Ngữ liệu văn học", "Đoạn đọc 1"),
+                [q1] = new(q1, 1, "A", Guid.NewGuid().ToString(), 2, "Kỹ năng 1", "", "", "Nội dung 1", new[] { "Opt A", "Opt B" }, "Giải thích 1", "Ngữ liệu văn học", "Đoạn đọc 1", DomainCode: "DOM_LANG", SubjectName: "Language"),
                 [q2] = new(q2, 2, "C", Guid.NewGuid().ToString(), 2, "Kỹ năng 2", "", "", "Nội dung 2", new[] { "Opt A", "Opt B", "Opt C" }, "Giải thích 2")
             });
 
@@ -73,6 +113,9 @@ public class GetMockExamDetailQueryHandlerTests
         result.Value.Answers[0].SelectedOption.Should().Be("A");
         result.Value.Answers[0].PassageTitle.Should().Be("Đoạn đọc 1");
         result.Value.Answers[0].PassageContent.Should().Be("Ngữ liệu văn học");
+        result.Value.Answers[0].DomainCode.Should().Be("DOM_LANG");
+        result.Value.Answers[0].SubjectName.Should().Be("Language");
+        result.Value.Answers[0].SkillId.Should().NotBeNullOrEmpty();
         result.Value.Answers[1].QuestionId.Should().Be(q2);
     }
 

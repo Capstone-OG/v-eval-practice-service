@@ -1468,3 +1468,18 @@ Unresolved Git conflict markers in API appsettings.json caused a JsonReaderExcep
 ## [08/12/2026] - Backend merge acceptance
 
 Reconciled the pending merge while retaining documentation from both branches. API build passed with zero warnings and errors; unit tests passed (87/87). Practice retains local configuration values and incoming ContentSettings. AI Engine's changed Python routers passed AST syntax parsing. These checks do not establish end-to-end runtime or external-service connectivity.
+
+
+### [10/12/2026] - Mock exam detail taxonomy for grouped history
+
+Extended mock answer detail DTO and handler with SkillId, DomainId, DomainName, DomainCode and SubjectName from existing Content answer keys. No schema migration or question-range assumptions. Missing taxonomy stays explicitly unknown in the UI.
+
+Acceptance: 87/87 backend tests passed, including handler taxonomy assertions. NuGet vulnerability lookup emitted NU1900 because nuget.org was unreachable.
+
+Runtime validation [10/12/2026]: API build passed with 0 warnings/errors. Restarted local Practice API; Swagger on port 5261 returned HTTP 200.
+
+### [10/12/2026] - Full exam review for legacy partial submissions
+
+Read-only database inspection confirmed the 2024 exam contains 120 distinct questions, while legacy attempts store only 30 answer rows. The detail handler now combines the complete Content answer-key catalog with saved answers. Missing records carry HasRecordedAnswer=false; original saved score and correct count are preserved, with no database rewriting or invented choices. The FE shows a missing-data notice and a separate filter instead of labeling these records as unanswered.
+
+Validation: FE build and targeted lint passed; 20/20 FE tests and 88/88 backend tests passed, including a regression with 120 exam keys and 30 saved answers. API build passed with 0 warnings/errors. After restarting Practice, a real legacy attempt returned totalQuestions=120, answers=120, recordedAnswers=30, missingAnswers=90, totalCorrect=22 and totalScore=880 over HTTP.
