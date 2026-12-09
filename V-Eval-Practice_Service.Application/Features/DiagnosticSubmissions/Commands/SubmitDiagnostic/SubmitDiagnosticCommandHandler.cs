@@ -274,6 +274,7 @@ public class SubmitDiagnosticCommandHandler : IRequestHandler<SubmitDiagnosticCo
                 ChapterName = key.ChapterName,
                 LessonName = key.LessonName,
                 DifficultyLevel = key.DifficultyLevel,
+                ItemDiscriminationA = key.ItemDiscriminationA > 0 ? Math.Clamp(key.ItemDiscriminationA, 0.35, 2.50) : 1.20,
                 Content = key.Content,
                 Options = key.Options != null ? key.Options.ToList() : new List<string>(),
                 Explanation = key.Explanation,
@@ -418,7 +419,8 @@ public class SubmitDiagnosticCommandHandler : IRequestHandler<SubmitDiagnosticCo
                     DomainId: q.DomainId,
                     DifficultyLevel: q.DifficultyLevel,
                     IsCorrect: q.IsCorrect,
-                    TimeSpentSeconds: q.TimeSpentSeconds
+                    TimeSpentSeconds: q.TimeSpentSeconds,
+                    ItemDiscriminationA: q.ItemDiscriminationA > 0 ? q.ItemDiscriminationA : 1.20
                 )).ToList(),
                 DomainNames: domainNamePayloads,
                 AllSkillIds: allCurriculumSkillDomainMap

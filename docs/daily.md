@@ -1,5 +1,18 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - PRACTICE SERVICE
 
+## [09/12/2026] - Truyền & Áp Dụng `item_discrimination_a` Thật Từ Content gRPC Vào Diagnostic IRT, ZPD & BKT
+
+- **Đồng Bộ gRPC & Diagnostic Payload ([`content.proto`](../V-Eval-Practice_Service.Infrastructure/Protos/content.proto), [`IContentGrpcClient.cs`](../V-Eval-Practice_Service.Application/Common/Interfaces/IContentGrpcClient.cs), [`ContentGrpcClient.cs`](../V-Eval-Practice_Service.Infrastructure/GrpcClients/ContentGrpcClient.cs), [`IAiDiagnosticClient.cs`](../V-Eval-Practice_Service.Application/Common/Interfaces/IAiDiagnosticClient.cs), [`SubmitDiagnosticCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/DiagnosticSubmissions/Commands/SubmitDiagnostic/SubmitDiagnosticCommandHandler.cs))**:
+  - Cập nhật `QuestionSummary`, `GetQuestionDetailResponse`, `QuestionAnswerKey` và `QuizQuestionItem` nhận `item_discrimination_a` từ Content Service (nâng cache key `exam-keys` sang `:v2`).
+  - Truyền `ItemDiscriminationA` vào `QuestionResultDto` và `DiagnosticAnswerItemPayload` khi gọi AI Engine `/api/v1/diagnostic/analyze` (vẫn giữ nguyên phạt khoanh vội `< 5s`).
+- **Thống Nhất Thang Logistic Baker Ở ZPD & PLAR (`APPLY`) ([`ZpdQuestionSelector.cs`](../V-Eval-Practice_Service.Application/Common/Adaptive/ZpdQuestionSelector.cs), [`GetNextQuestionQueryHandler.cs`](../V-Eval-Practice_Service.Application/Features/Stages/Queries/GetNextQuestion/GetNextQuestionQueryHandler.cs), [`SubmitAnswerCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/Stages/Commands/SubmitAnswer/SubmitAnswerCommandHandler.cs))**:
+  - Đọc `ItemDiscriminationA` thật trong `GetNextQuestionQueryHandler` và `SubmitAnswerCommandHandler` (bỏ gán cứng `1.20` / `bloomLevel >= 3 ? 1.35 : 1.20`).
+  - Loại bỏ hệ số `1.7` lệch chuẩn trong `ZpdQuestionSelector.CalculateIrt2PlProbability` để thống nhất thang Baker Logistic `` `P = 1 / (1 + e^(-a * (theta - b)))` `` với `diagnostic_engine.py`.
+- **Kiểm Thử ([`ZpdQuestionSelectorTests.cs`](../V-Eval-Practice_Service.Tests/Adaptive/ZpdQuestionSelectorTests.cs), [`DiagnosticRapidGuessTests.cs`](../V-Eval-Practice_Service.Tests/Features/DiagnosticSubmissions/DiagnosticRapidGuessTests.cs))**:
+  - Bổ sung 3 test mới kiểm chứng `CalculateIrt2PlProbability`, chọn câu `SelectNextQuestion` theo `a`, và forward `ItemDiscriminationA` trong `SubmitDiagnostic`; `dotnet test` đạt **108/108 Passed** (`0` Failed), isolated API build **0 Error(s)**.
+
+---
+
 ## [08/12/2026] - Ràng Buộc Phạt Khoanh Vội `< 5s` Ở Backend Chẩn Đoán Đầu Vào (`Phương Án A`)
 
 - **Chuẩn Hóa Quy Tắc Phạt `< 5s` Dùng Chung ([`DiagnosticRapidGuessRules.cs`](../V-Eval-Practice_Service.Application/Features/DiagnosticSubmissions/DiagnosticRapidGuessRules.cs), [`DiagnosticSubmissionDtos.cs`](../V-Eval-Practice_Service.Application/Features/DiagnosticSubmissions/DTOs/DiagnosticSubmissionDtos.cs))**:

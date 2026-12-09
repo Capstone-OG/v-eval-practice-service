@@ -94,6 +94,7 @@ public class GetDiagnosticSubmissionByIdHandler
                     ChapterName = key?.ChapterName ?? string.Empty,
                     LessonName = key?.LessonName ?? string.Empty,
                     DifficultyLevel = key?.DifficultyLevel ?? 0,
+                    ItemDiscriminationA = key?.ItemDiscriminationA > 0 ? Math.Clamp(key.ItemDiscriminationA, 0.35, 2.50) : 1.20,
                     Content = key?.Content ?? string.Empty,
                     Options = key?.Options != null ? key.Options.ToList() : new List<string>(),
                     Explanation = key?.Explanation ?? string.Empty,

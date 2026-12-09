@@ -86,6 +86,7 @@ public class QuestionResultDto
     public string ChapterName { get; set; } = string.Empty;
     public string LessonName { get; set; } = string.Empty;
     public int DifficultyLevel { get; set; }
+    public double ItemDiscriminationA { get; set; } = 1.20;
     public string Content { get; set; } = string.Empty;
     public List<string> Options { get; set; } = new();
     public string Explanation { get; set; } = string.Empty;

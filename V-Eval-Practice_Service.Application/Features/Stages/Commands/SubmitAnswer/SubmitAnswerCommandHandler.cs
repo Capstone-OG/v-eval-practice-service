@@ -95,7 +95,9 @@ public class SubmitAnswerCommandHandler : IRequestHandler<SubmitAnswerCommand, R
             correctOption = questionDetail.Options.FirstOrDefault(o => o.IsCorrect)?.OptionId ?? "A";
             int bloomLevel = int.TryParse(questionDetail.Difficulty, out var parsedDiff) ? parsedDiff : 2;
             itemDifficultyB = GetNextQuestionQueryHandler.MapDifficultyToParamB(bloomLevel);
-            itemDiscriminationA = bloomLevel >= 3 ? 1.35 : 1.20;
+            itemDiscriminationA = questionDetail.ItemDiscriminationA > 0
+                ? Math.Clamp(questionDetail.ItemDiscriminationA, 0.35, 2.50)
+                : (bloomLevel >= 3 ? 1.35 : 1.20);
             explanation = questionDetail.Explanation ?? string.Empty;
             if (!string.IsNullOrWhiteSpace(questionDetail.DomainCode))
             {

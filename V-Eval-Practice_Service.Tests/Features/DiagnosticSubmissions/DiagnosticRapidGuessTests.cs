@@ -195,4 +195,81 @@ public class DiagnosticRapidGuessTests
         result.Value.SkillBreakdowns.Should().ContainSingle(s => s.RapidGuessCount == 1 && s.IsWeak);
         result.Value.SkillPriors.Should().ContainSingle(sp => sp.SkillId == skillId && Math.Abs(sp.PL0 - 0.25) < 0.001);
     }
+
+    [Fact]
+    public async Task SubmitDiagnostic_ForwardsPerItemDiscriminationAToAiPayload()
+    {
+        var studentId = Guid.NewGuid();
+        var examId = Guid.NewGuid();
+        var skillId = Guid.NewGuid();
+        var q1 = Guid.NewGuid();
+        var q2 = Guid.NewGuid();
+
+        var submissionRepo = new Mock<IExamSubmissionRepository>();
+        var learningProfileRepo = new Mock<ILearningProfileRepository>();
+        var enrollmentRepo = new Mock<IClassEnrollmentRepository>();
+        var heatmapRepo = new Mock<IClassHeatmapRepository>();
+        var activityRepo = new Mock<IStudentActivityRepository>();
+        var identityGrpc = new Mock<IIdentityGrpcClient>();
+        var contentGrpc = new Mock<IContentGrpcClient>();
+        var aiClient = new Mock<IAiDiagnosticClient>();
+        var mediator = new Mock<ISender>();
+        DiagnosticAnalyzeRequestPayload? capturedAiPayload = null;
+
+        identityGrpc.Setup(x => x.GetStudentProfileAsync(studentId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((true, "campus-1", "Cơ sở 1", 900));
+
+        contentGrpc.Setup(x => x.GetExamAnswerKeysAsync(examId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<Guid, ExamQuestionKeyDto>
+            {
+                [q1] = new(q1, 1, "A", skillId.ToString(), 2, "Nhận biết", "DOM_MATH", "Toán & Logic", ItemDiscriminationA: 0.65),
+                [q2] = new(q2, 2, "B", skillId.ToString(), 4, "Phân tích", "DOM_MATH", "Toán & Logic", ItemDiscriminationA: 1.85)
+            });
+
+        contentGrpc.Setup(x => x.GetSkillsTreeAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<SkillTreeNodeDto>());
+
+        aiClient.Setup(x => x.AnalyzeDiagnosticAsync(It.IsAny<DiagnosticAnalyzeRequestPayload>(), It.IsAny<CancellationToken>()))
+            .Callback<DiagnosticAnalyzeRequestPayload, CancellationToken>((p, _) => capturedAiPayload = p)
+            .ReturnsAsync(new DiagnosticAnalyzeResponsePayload(
+                studentId.ToString(),
+                Guid.NewGuid().ToString(),
+                0.75,
+                "BREAKTHROUGH",
+                new List<DiagnosticDomainScoreResult>(),
+                new List<DiagnosticSkillPriorResult>(),
+                new List<DiagnosticRadarAxisResult>(),
+                "Phân tích IRT chuẩn xác."));
+
+        enrollmentRepo
+            .Setup(x => x.EnrollStudentAsync(studentId, "campus-1", It.IsAny<string>(), It.IsAny<Guid>(), "Cơ sở 1", It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid.NewGuid(), "Breakthrough-A1", Guid.NewGuid()));
+
+        var handler = new SubmitDiagnosticCommandHandler(
+            submissionRepo.Object,
+            learningProfileRepo.Object,
+            enrollmentRepo.Object,
+            heatmapRepo.Object,
+            activityRepo.Object,
+            identityGrpc.Object,
+            contentGrpc.Object,
+            aiClient.Object,
+            mediator.Object,
+            NullLogger<SubmitDiagnosticCommandHandler>.Instance);
+
+        var result = await handler.Handle(new SubmitDiagnosticCommand(
+            StudentId: studentId,
+            ExamId: examId,
+            StartedAt: DateTime.UtcNow.AddMinutes(-2),
+            Answers: new List<QuestionAnswerInputDto>
+            {
+                new() { QuestionId = q1, SelectedOption = "A", TimeSpentSeconds = 20 },
+                new() { QuestionId = q2, SelectedOption = "B", TimeSpentSeconds = 40 }
+            }), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        capturedAiPayload.Should().NotBeNull();
+        capturedAiPayload!.Answers.Should().ContainSingle(a => a.QuestionId == q1.ToString() && Math.Abs(a.ItemDiscriminationA - 0.65) < 0.001);
+        capturedAiPayload!.Answers.Should().ContainSingle(a => a.QuestionId == q2.ToString() && Math.Abs(a.ItemDiscriminationA - 1.85) < 0.001);
+    }
 }
