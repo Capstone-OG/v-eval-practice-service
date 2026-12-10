@@ -32,6 +32,7 @@ public static class DependencyInjection
         services.AddScoped<IMistakeNotebookRepository, MistakeNotebookRepository>();
         services.AddScoped<IMockExamRepository, MockExamRepository>();
         services.AddScoped<IScorePredictionRepository, ScorePredictionRepository>();
+        services.AddScoped<IScorePrescriptionRepository, ScorePrescriptionRepository>();
         services.AddScoped<ISystemAlertRepository, SystemAlertRepository>();
         services.AddScoped<IIdentityGrpcClient, IdentityGrpcClient>();
         services.AddScoped<IContentGrpcClient, ContentGrpcClient>();

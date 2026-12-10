@@ -1908,3 +1908,7 @@ Validation: 112/112 backend tests passed, including attempts of 30, 116, 119 and
 Reconciled pending origin/develop merge fcf30f1, retaining incoming implementation and both sides of the documentation. The final mock-detail handler returns only deduplicated saved attempt answers and submission.TotalQuestions; catalog data enriches existing answers with content, explanations and SkillId/DomainId/DomainName/DomainCode/SubjectName. No catalog-only questions are added and no score/storage migration occurs. Existing HasRecordedAnswer response compatibility is retained, true for all returned saved answers.
 
 Validation: backend tests passed 112/112, including 30/116/119/120-question attempts. Isolated API build succeeded with 0 errors and one pre-existing CS8601 warning in GetPrescriptionSessionQueryHandler.cs. No conflict markers remain in service source or docs. Original files and patches are backed up in .local_logs/practice-final-merge-backup.
+
+## [10/12/2026 - Bổ sung] Chuyển Toa Bù Điểm `0/1 Knapsack` Thành Chặng Học `P-L-A-R`
+- Thêm entity `ScorePrescription`, mở rộng `RoadmapNode` (`SourceType`, `IsPrescriptionBoost`, `ReopenedCount`, `LastReopenedAt`) & `StageProgress` (`AttemptNo`), và triển khai endpoint `POST /api/practice/predictions/prescriptions/start-stage`.
+- Đáp ứng đủ 6 quy tắc nghiệp vụ: không tạo chặng trùng, giữ nguyên duyệt lộ trình, mở kèm kiến thức nền tiên quyết (`< 85%`), mở lại chặng tái phát bằng `AttemptNo + 1`, và tự động đánh dấu `RESOLVED` + tính lại dự báo điểm khi hoàn thành pha `Reflect`.

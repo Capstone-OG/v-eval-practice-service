@@ -1575,3 +1575,13 @@ Validation: 112/112 backend tests passed, including attempts of 30, 116, 119 and
 Reconciled pending origin/develop merge fcf30f1, retaining incoming implementation and both sides of the documentation. The final mock-detail handler returns only deduplicated saved attempt answers and submission.TotalQuestions; catalog data enriches existing answers with content, explanations and SkillId/DomainId/DomainName/DomainCode/SubjectName. No catalog-only questions are added and no score/storage migration occurs. Existing HasRecordedAnswer response compatibility is retained, true for all returned saved answers.
 
 Validation: backend tests passed 112/112, including 30/116/119/120-question attempts. Isolated API build succeeded with 0 errors and one pre-existing CS8601 warning in GetPrescriptionSessionQueryHandler.cs. No conflict markers remain in service source or docs. Original files and patches are backed up in .local_logs/practice-final-merge-backup.
+
+---
+
+## [10/12/2026] - 0/1 Knapsack Prescription-to-PLAR Stage Integration (`ScorePrescriptions`, `StartPrescriptionStage`)
+
+- **Domain & Schema Synchronization (`ScorePrescription.cs`, `RoadmapNode.cs`, `StageProgress.cs`, `PracticeDbContext.cs`, `PracticeFlow2SchemaEnsurer.cs`)**:
+  - Added `v_eval_practice."ScorePrescriptions"` entity/repository (`IScorePrescriptionRepository`, `ScorePrescriptionRepository`), extended `RoadmapNode` (`SourceType`, `IsPrescriptionBoost`, `ReopenedCount`, `LastReopenedAt`) and `StageProgress` (`AttemptNo`), updated `StageProgressRepository` to resolve latest `AttemptNo`, and added idempotent DDL in `PracticeFlow2SchemaEnsurer.cs` so PostgreSQL schemas auto-upgrade safely on startup.
+- **Closed-Loop Prescription Workflow (`PredictionsController.cs`, `StartPrescriptionStageCommandHandler.cs`, `GetMyRoadmapQueryHandler.cs`, `GetMyRoadmapDagQueryHandler.cs`, `RecalculatePredictionCommandHandler.cs`, `GetMyForecastQueryHandler.cs`, `ReflectCompleteCommandHandler.cs`)**:
+  - Added `POST /api/practice/predictions/prescriptions/start-stage` to promote or create a non-duplicate `RoadmapNode` without resetting teacher approval (`IsTeacherApproved`), include ±1 prerequisite/follow-up nodes (`< 85%`), support reopening recurring gaps (`ReopenedCount++`, `AttemptNo + 1`), surface prescription boosts in both roadmap list and DAG views, and mark prescriptions `RESOLVED` while recalculating `STAGE_COMPLETION` forecasts inside `ReflectCompleteCommandHandler`.
+- **Verification**: Added `StartPrescriptionStageTests.cs`; `dotnet test` passed **115/115** (`0` failed, `0` skipped) and `dotnet build V-Eval-Practice_Service.API.csproj` succeeded with **0 warnings, 0 errors**.

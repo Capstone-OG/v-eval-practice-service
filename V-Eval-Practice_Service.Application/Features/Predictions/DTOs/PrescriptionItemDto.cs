@@ -31,4 +31,16 @@ public class PrescriptionItemDto
 
     [JsonPropertyName("is_remedied")]
     public bool IsRemedied { get; set; } = false;
+
+    [JsonPropertyName("roadmap_node_id")]
+    public Guid? RoadmapNodeId { get; set; }
+
+    [JsonPropertyName("prescription_status")]
+    public string PrescriptionStatus { get; set; } = "RECOMMENDED";
+
+    [JsonPropertyName("is_in_roadmap")]
+    public bool IsInRoadmap { get; set; } = false;
+
+    [JsonPropertyName("is_reopened")]
+    public bool IsReopened { get; set; } = false;
 }

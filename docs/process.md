@@ -280,3 +280,10 @@ Reconciled pending origin/develop merge fcf30f1, retaining incoming implementati
 Validation: backend tests passed 112/112, including 30/116/119/120-question attempts. Isolated API build succeeded with 0 errors and one pre-existing CS8601 warning in GetPrescriptionSessionQueryHandler.cs. No conflict markers remain in service source or docs. Original files and patches are backed up in .local_logs/practice-final-merge-backup.
 
 | Finish develop merge and preserve mock attempt size | Complete | 100% | 112/112 tests; isolated API build passed, one existing warning |
+
+
+### [10/12/2026] - Chuyển Toa Bù Điểm 0/1 Knapsack Thành Chặng Học P-L-A-R (`ScorePrescriptions`, `StartPrescriptionStage`)
+
+Triển khai luồng khép kín từ Toa bù điểm `0/1 Knapsack` sang chặng học `P-L-A-R` trên Lộ trình cá nhân hóa: bổ sung thực thể `ScorePrescription`, `IScorePrescriptionRepository`, `ScorePrescriptionRepository`, mở rộng `RoadmapNode` (`SourceType`, `IsPrescriptionBoost`, `ReopenedCount`, `LastReopenedAt`) và `StageProgress` (`AttemptNo`), thêm DDL idempotent vào `PracticeFlow2SchemaEnsurer.cs`, thêm endpoint `POST /api/practice/predictions/prescriptions/start-stage`, đồng bộ `GetMyRoadmap`, `GetMyRoadmapDag`, `RecalculatePrediction`, `GetMyForecast` và khép vòng lặp `RESOLVED` + tính lại dự báo trong `ReflectCompleteCommandHandler`.
+
+| Chuyển Toa bù điểm 0/1 Knapsack thành chặng học P-L-A-R | 🟢 Hoàn thành | 100% | `dotnet test` 115/115 Passed; API build 0 Warning(s), 0 Error(s) |
