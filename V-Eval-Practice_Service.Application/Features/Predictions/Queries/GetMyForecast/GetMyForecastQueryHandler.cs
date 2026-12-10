@@ -24,6 +24,7 @@ public class GetMyForecastQueryHandler : IRequestHandler<GetMyForecastQuery, Res
     private readonly IIdentityGrpcClient? _identityGrpc;
     private readonly ILearningRoadmapRepository? _roadmapRepo;
     private readonly IExamSubmissionRepository? _examSubmissionRepo;
+    private readonly IScorePrescriptionRepository? _prescriptionRepo;
     private readonly ILogger<GetMyForecastQueryHandler> _logger;
 
     public GetMyForecastQueryHandler(
@@ -32,7 +33,8 @@ public class GetMyForecastQueryHandler : IRequestHandler<GetMyForecastQuery, Res
         ILogger<GetMyForecastQueryHandler>? logger = null,
         IIdentityGrpcClient? identityGrpc = null,
         ILearningRoadmapRepository? roadmapRepo = null,
-        IExamSubmissionRepository? examSubmissionRepo = null)
+        IExamSubmissionRepository? examSubmissionRepo = null,
+        IScorePrescriptionRepository? prescriptionRepo = null)
     {
         _predictionRepo = predictionRepo;
         _mediator = mediator;
@@ -40,6 +42,7 @@ public class GetMyForecastQueryHandler : IRequestHandler<GetMyForecastQuery, Res
         _identityGrpc = identityGrpc;
         _roadmapRepo = roadmapRepo;
         _examSubmissionRepo = examSubmissionRepo;
+        _prescriptionRepo = prescriptionRepo;
     }
 
     public async Task<Result<MyForecastResponseDto>> Handle(
@@ -88,6 +91,73 @@ public class GetMyForecastQueryHandler : IRequestHandler<GetMyForecastQuery, Res
         }
 
         var prescriptions = DeserializePrescriptions(latest.PrescriptionItems);
+
+        // Đồng bộ trạng thái thực tế từ bảng ScorePrescriptions và RoadmapNodes
+        if (prescriptions.Count > 0)
+        {
+            Dictionary<Guid, ScorePrescription>? prescriptionRowsBySkill = null;
+            if (_prescriptionRepo != null)
+            {
+                try
+                {
+                    var rows = await _prescriptionRepo.GetByPredictionIdAsync(latest.PredictionId, cancellationToken);
+                    prescriptionRowsBySkill = rows
+                        .GroupBy(r => r.SkillId)
+                        .ToDictionary(g => g.Key, g => g.First());
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "[Flow 6] Không thể tải ScorePrescriptions cho Prediction {PredictionId}.", latest.PredictionId);
+                }
+            }
+
+            Dictionary<Guid, RoadmapNode>? roadmapNodeBySkill = null;
+            if (_roadmapRepo != null)
+            {
+                try
+                {
+                    var roadmap = await _roadmapRepo.GetActiveByStudentIdAsync(request.StudentId, cancellationToken)
+                                  ?? await _roadmapRepo.GetLatestByStudentIdAsync(request.StudentId, cancellationToken);
+                    if (roadmap?.Nodes != null)
+                    {
+                        roadmapNodeBySkill = roadmap.Nodes
+                            .GroupBy(n => n.SkillId)
+                            .ToDictionary(g => g.Key, g => g.First());
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "[Flow 6] Không thể tải RoadmapNodes để đồng bộ Toa bù điểm cho {StudentId}.", request.StudentId);
+                }
+            }
+
+            foreach (var item in prescriptions)
+            {
+                ScorePrescription? row = null;
+                prescriptionRowsBySkill?.TryGetValue(item.SkillId, out row);
+                RoadmapNode? node = null;
+                roadmapNodeBySkill?.TryGetValue(item.SkillId, out node);
+
+                item.RoadmapNodeId = row?.RoadmapNodeId ?? node?.NodeId;
+                item.IsInRoadmap = node != null;
+                item.IsReopened = (node?.ReopenedCount ?? 0) > 0;
+
+                if (row != null)
+                {
+                    item.PrescriptionStatus = row.Status;
+                    if (string.Equals(row.Status, "RESOLVED", StringComparison.OrdinalIgnoreCase))
+                    {
+                        item.IsRemedied = true;
+                    }
+                }
+                else
+                {
+                    item.PrescriptionStatus = item.IsRemedied
+                        ? "RESOLVED"
+                        : (node != null && node.IsPrescriptionBoost ? "IN_PROGRESS" : "RECOMMENDED");
+                }
+            }
+        }
         var predicted = latest.PredictedScore ?? 0;
         var target = latest.TargetScore ?? 0;
         var deficit = Math.Max(0, target - predicted);

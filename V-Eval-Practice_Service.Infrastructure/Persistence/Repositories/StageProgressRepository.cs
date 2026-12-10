@@ -34,7 +34,10 @@ public class StageProgressRepository : IStageProgressRepository
             .Include(s => s.AdaptiveAttempts)
             .Include(s => s.RoadmapNode)
                 .ThenInclude(n => n!.Roadmap)
-            .FirstOrDefaultAsync(s => s.StudentId == studentId && s.RoadmapNodeId == roadmapNodeId, ct);
+            .Where(s => s.StudentId == studentId && s.RoadmapNodeId == roadmapNodeId)
+            .OrderByDescending(s => s.AttemptNo)
+            .ThenByDescending(s => s.UpdatedAt)
+            .FirstOrDefaultAsync(ct);
     }
 
     public async Task<IReadOnlyList<StageProgress>> GetByStudentAndNodeIdsAsync(
@@ -45,10 +48,18 @@ public class StageProgressRepository : IStageProgressRepository
         var ids = roadmapNodeIds.ToList();
         if (ids.Count == 0) return Array.Empty<StageProgress>();
 
-        return await _context.StageProgresses
+        var rows = await _context.StageProgresses
             .AsNoTracking()
             .Where(s => s.StudentId == studentId && ids.Contains(s.RoadmapNodeId))
+            .OrderByDescending(s => s.AttemptNo)
+            .ThenByDescending(s => s.UpdatedAt)
             .ToListAsync(ct);
+
+        // Chỉ trả về lượt học mới nhất của mỗi chặng để giữ an toàn cho ToDictionary(RoadmapNodeId)
+        return rows
+            .GroupBy(s => s.RoadmapNodeId)
+            .Select(g => g.First())
+            .ToList();
     }
 
     public async Task AddAsync(StageProgress progress, CancellationToken ct = default)

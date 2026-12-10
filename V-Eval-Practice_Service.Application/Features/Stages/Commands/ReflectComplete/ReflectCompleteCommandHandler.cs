@@ -1,12 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.Extensions.Logging;
 using V_Eval_Practice_Service.Application.Common.Interfaces.Repositories;
 using V_Eval_Practice_Service.Application.Common.Models;
+using V_Eval_Practice_Service.Application.Features.Predictions.Commands.RecalculatePrediction;
+using V_Eval_Practice_Service.Application.Features.Predictions.DTOs;
 using V_Eval_Practice_Service.Application.Features.Stages.DTOs;
 
 namespace V_Eval_Practice_Service.Application.Features.Stages.Commands.ReflectComplete;
@@ -17,17 +20,26 @@ public class ReflectCompleteCommandHandler : IRequestHandler<ReflectCompleteComm
     private readonly ILearningRoadmapRepository _roadmapRepository;
     private readonly ILearningProfileRepository _learningProfileRepository;
     private readonly ILogger<ReflectCompleteCommandHandler> _logger;
+    private readonly IScorePrescriptionRepository? _scorePrescriptionRepository;
+    private readonly IScorePredictionRepository? _scorePredictionRepository;
+    private readonly ISender? _mediator;
 
     public ReflectCompleteCommandHandler(
         IStageProgressRepository stageProgressRepository,
         ILearningRoadmapRepository roadmapRepository,
         ILearningProfileRepository learningProfileRepository,
-        ILogger<ReflectCompleteCommandHandler> logger)
+        ILogger<ReflectCompleteCommandHandler> logger,
+        IScorePrescriptionRepository? scorePrescriptionRepository = null,
+        IScorePredictionRepository? scorePredictionRepository = null,
+        ISender? mediator = null)
     {
         _stageProgressRepository = stageProgressRepository;
         _roadmapRepository = roadmapRepository;
         _learningProfileRepository = learningProfileRepository;
         _logger = logger;
+        _scorePrescriptionRepository = scorePrescriptionRepository;
+        _scorePredictionRepository = scorePredictionRepository;
+        _mediator = mediator;
     }
 
     public async Task<Result<ReflectCompleteResponseDto>> Handle(ReflectCompleteCommand request, CancellationToken ct)
@@ -110,6 +122,14 @@ public class ReflectCompleteCommandHandler : IRequestHandler<ReflectCompleteComm
                 {
                     _logger.LogWarning(ex, "Không thể cập nhật LearningProfiles khi hoàn thành REFLECT cho Skill {SkillId}.", progress.RoadmapNode.SkillId);
                 }
+
+                // Quy tắc 4 & Khép vòng lặp Toa bù điểm: đánh dấu RESOLVED & cập nhật lại điểm dự báo mới
+                await ResolvePrescriptionAndRefreshForecastAsync(
+                    progress.StudentId,
+                    progress.RoadmapNode.NodeId,
+                    progress.RoadmapNode.SkillId,
+                    progress.RoadmapNode.IsPrescriptionBoost,
+                    ct);
             }
         }
 
@@ -136,5 +156,108 @@ public class ReflectCompleteCommandHandler : IRequestHandler<ReflectCompleteComm
         );
 
         return Result<ReflectCompleteResponseDto>.Success(response);
+    }
+
+    private async Task ResolvePrescriptionAndRefreshForecastAsync(
+        Guid studentId,
+        Guid roadmapNodeId,
+        Guid skillId,
+        bool isPrescriptionBoost,
+        CancellationToken ct)
+    {
+        bool resolvedAny = false;
+        var now = DateTime.UtcNow;
+
+        if (_scorePrescriptionRepository != null)
+        {
+            try
+            {
+                var byNode = await _scorePrescriptionRepository.GetActiveByStudentAndNodeAsync(studentId, roadmapNodeId, ct);
+                var bySkill = await _scorePrescriptionRepository.GetActiveByStudentAndSkillAsync(studentId, skillId, ct);
+                var toResolve = byNode
+                    .Concat(bySkill)
+                    .GroupBy(x => x.PrescriptionItemId)
+                    .Select(g => g.First())
+                    .ToList();
+
+                if (toResolve.Count > 0)
+                {
+                    foreach (var item in toResolve)
+                    {
+                        item.RoadmapNodeId ??= roadmapNodeId;
+                        item.Status = "RESOLVED";
+                        item.ResolvedAt = now;
+                    }
+                    await _scorePrescriptionRepository.UpdateRangeAsync(toResolve, ct);
+                    resolvedAny = true;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Không thể cập nhật trạng thái RESOLVED trên ScorePrescriptions cho Skill {SkillId}.", skillId);
+            }
+        }
+
+        // Cập nhật đồng bộ cờ is_remedied trong JSONB của ScorePrediction mới nhất
+        if (_scorePredictionRepository != null)
+        {
+            try
+            {
+                var latest = await _scorePredictionRepository.GetLatestByStudentIdAsync(studentId, ct);
+                if (latest != null && !string.IsNullOrWhiteSpace(latest.PrescriptionItems))
+                {
+                    var items = JsonSerializer.Deserialize<List<PrescriptionItemDto>>(
+                        latest.PrescriptionItems,
+                        new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+
+                    if (items != null)
+                    {
+                        bool changed = false;
+                        foreach (var p in items.Where(x => x.SkillId == skillId))
+                        {
+                            if (!p.IsRemedied || p.PrescriptionStatus != "RESOLVED")
+                            {
+                                p.IsRemedied = true;
+                                p.PrescriptionStatus = "RESOLVED";
+                                p.RoadmapNodeId ??= roadmapNodeId;
+                                changed = true;
+                                resolvedAny = true;
+                            }
+                        }
+
+                        if (changed)
+                        {
+                            latest.PrescriptionItems = JsonSerializer.Serialize(items);
+                            await _scorePredictionRepository.UpdateAsync(latest, ct);
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Không thể đồng bộ is_remedied trên ScorePredictions cho Skill {SkillId}.", skillId);
+            }
+        }
+
+        // Tự động tính lại điểm dự báo mới sau khi hoàn thành chặng bù điểm (không tạo ExamSubmission 120 câu)
+        if (_mediator != null && (resolvedAny || isPrescriptionBoost))
+        {
+            try
+            {
+                await _mediator.Send(
+                    new RecalculatePredictionCommand(
+                        studentId,
+                        new RecalculatePredictionRequestDto
+                        {
+                            StudentId = studentId,
+                            TriggerSource = "STAGE_COMPLETION"
+                        }),
+                    ct);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Không thể kích hoạt tính lại dự báo điểm sau khi hoàn thành chặng P-L-A-R {NodeId}.", roadmapNodeId);
+            }
+        }
     }
 }

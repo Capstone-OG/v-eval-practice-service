@@ -9,6 +9,7 @@ using V_Eval_Practice_Service.Application.Features.Predictions.Queries.GetMyFore
 using V_Eval_Practice_Service.Application.Features.Predictions.Queries.GetPrescriptionSession;
 using V_Eval_Practice_Service.Application.Features.Predictions.Commands.SubmitPrescriptionSession;
 using V_Eval_Practice_Service.Application.Features.Predictions.Commands.RecalculatePrediction;
+using V_Eval_Practice_Service.Application.Features.Predictions.Commands.StartPrescriptionStage;
 
 namespace V_Eval_Practice_Service.API.Controllers;
 
@@ -136,6 +137,33 @@ public class PredictionsController : ApiControllerBase
         Guid effectiveStudentId = ResolveUserId(effectiveRequest.StudentId);
 
         var command = new RecalculatePredictionCommand(effectiveStudentId, effectiveRequest);
+        var result = await Mediator.Send(command);
+        return HandleResult(result);
+    }
+
+    /// <summary>
+    /// Chuyển chuyên đề từ Toa bù điểm 0/1 Knapsack thành chặng học ưu tiên P-L-A-R trên Lộ trình cá nhân hóa
+    /// </summary>
+    /// <remarks>
+    /// Nếu chuyên đề đã có trên lộ trình -> mở khóa, đẩy lên đầu nhóm ưu tiên và gắn nhãn Toa bù điểm (không tạo trùng).
+    /// Nếu chuyên đề đã hoàn thành trước đó nhưng tái phát -> mở lại lượt học mới (attempt_no + 1).
+    /// Không làm gián đoạn trạng thái đã duyệt của lộ trình.
+    /// </remarks>
+    [HttpPost("prescriptions/start-stage")]
+    [ProducesResponseType(typeof(Result<StartPrescriptionStageResponseDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(Result<StartPrescriptionStageResponseDto>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(Result<StartPrescriptionStageResponseDto>), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(Result<StartPrescriptionStageResponseDto>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> StartPrescriptionStage([FromBody] StartPrescriptionStageRequestDto request)
+    {
+        var effectiveStudentId = ResolveUserId(request?.StudentId);
+        if (effectiveStudentId == Guid.Empty)
+        {
+            return HandleResult(Result<StartPrescriptionStageResponseDto>.Failure(
+                Error.Unauthorized("Auth.StudentIdRequired", "Không tìm thấy định danh học sinh.")));
+        }
+
+        var command = new StartPrescriptionStageCommand(effectiveStudentId, request ?? new StartPrescriptionStageRequestDto());
         var result = await Mediator.Send(command);
         return HandleResult(result);
     }

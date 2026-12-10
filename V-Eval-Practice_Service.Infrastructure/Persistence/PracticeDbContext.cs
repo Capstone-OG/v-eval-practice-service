@@ -24,6 +24,7 @@ public class PracticeDbContext : DbContext
     public DbSet<MistakeNotebook> MistakeNotebooks => Set<MistakeNotebook>();
     public DbSet<ProctoringSnapshot> ProctoringSnapshots => Set<ProctoringSnapshot>();
     public DbSet<ScorePrediction> ScorePredictions => Set<ScorePrediction>();
+    public DbSet<ScorePrescription> ScorePrescriptions => Set<ScorePrescription>();
     public DbSet<SystemAlert> SystemAlerts => Set<SystemAlert>();
 
     // Core Flow 5: Analytics & Class Heatmap
@@ -376,6 +377,14 @@ public class PracticeDbContext : DbContext
             entity.Property(e => e.IsVideoCompleted).HasColumnName("is_video_completed");
             entity.Property(e => e.QuizScore).HasColumnName("quiz_score");
             entity.Property(e => e.IsQuizPassed).HasColumnName("is_quiz_passed");
+            entity.Property(e => e.SourceType).HasColumnName("source_type").HasMaxLength(30).HasDefaultValue("DIAGNOSTIC");
+            entity.Property(e => e.IsPrescriptionBoost).HasColumnName("is_prescription_boost").HasDefaultValue(false);
+            entity.Property(e => e.ReopenedCount).HasColumnName("reopened_count").HasDefaultValue(0);
+            entity.Property(e => e.LastReopenedAt).HasColumnName("last_reopened_at");
+
+            entity.HasIndex(e => new { e.RoadmapId, e.SkillId })
+                  .IsUnique()
+                  .HasDatabaseName("uq_roadmapnodes_roadmap_skill");
         });
 
         // Cấu hình bảng ClassGroups (Nhóm vi mô bàn học 3-5 bạn)
@@ -428,6 +437,7 @@ public class PracticeDbContext : DbContext
             entity.Property(e => e.Id).HasColumnName("id");
             entity.Property(e => e.StudentId).HasColumnName("student_id").IsRequired();
             entity.Property(e => e.RoadmapNodeId).HasColumnName("roadmap_node_id").IsRequired();
+            entity.Property(e => e.AttemptNo).HasColumnName("attempt_no").HasDefaultValue(1);
             entity.Property(e => e.CurrentStep).HasColumnName("current_step").HasMaxLength(20).IsRequired();
             entity.Property(e => e.VideoWatchPercentage).HasColumnName("video_watch_percentage").HasPrecision(5, 2);
             entity.Property(e => e.BktMasteryPlt).HasColumnName("bkt_mastery_plt");
@@ -450,6 +460,10 @@ public class PracticeDbContext : DbContext
                   .WithOne(a => a.StageProgress)
                   .HasForeignKey(a => a.StageProgressId)
                   .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasIndex(e => new { e.StudentId, e.RoadmapNodeId, e.AttemptNo })
+                  .IsUnique()
+                  .HasDatabaseName("uq_stageprogress_student_node_attempt");
         });
 
         // Cấu hình bảng AdaptiveQuizAttempt (Core Flow 3 - Nhật ký trả lời câu hỏi thích ứng)
@@ -644,6 +658,40 @@ public class PracticeDbContext : DbContext
             entity.Property(e => e.PrescriptionItems).HasColumnName("prescription_items").HasColumnType("jsonb");
             entity.Property(e => e.CalculationSource).HasColumnName("calculation_source").HasMaxLength(50);
             entity.Property(e => e.CreatedAt).HasColumnName("created_at");
+        });
+
+        // Cấu hình bảng ScorePrescriptions (Toa bù điểm 0/1 Knapsack nối sang chặng học P-L-A-R)
+        modelBuilder.Entity<ScorePrescription>(entity =>
+        {
+            entity.ToTable("ScorePrescriptions", "v_eval_practice");
+            entity.HasKey(e => e.PrescriptionItemId);
+
+            entity.Property(e => e.PrescriptionItemId).HasColumnName("prescription_item_id");
+            entity.Property(e => e.PredictionId).HasColumnName("prediction_id").IsRequired();
+            entity.Property(e => e.StudentId).HasColumnName("student_id").IsRequired();
+            entity.Property(e => e.SkillId).HasColumnName("skill_id").IsRequired();
+            entity.Property(e => e.RoadmapNodeId).HasColumnName("roadmap_node_id");
+            entity.Property(e => e.EstimatedHours).HasColumnName("estimated_hours").HasColumnType("numeric(4,1)").HasDefaultValue(1.0m);
+            entity.Property(e => e.ExpectedScoreGain).HasColumnName("expected_score_gain").HasColumnType("numeric(5,2)").HasDefaultValue(0.00m);
+            entity.Property(e => e.PriorityRank).HasColumnName("priority_rank").HasDefaultValue(1);
+            entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(30).HasDefaultValue("RECOMMENDED").IsRequired();
+            entity.Property(e => e.AddedToRoadmapAt).HasColumnName("added_to_roadmap_at");
+            entity.Property(e => e.ResolvedAt).HasColumnName("resolved_at");
+            entity.Property(e => e.CreatedAt).HasColumnName("created_at");
+
+            entity.HasOne(e => e.Prediction)
+                  .WithMany()
+                  .HasForeignKey(e => e.PredictionId)
+                  .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(e => e.RoadmapNode)
+                  .WithMany()
+                  .HasForeignKey(e => e.RoadmapNodeId)
+                  .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasIndex(e => new { e.PredictionId, e.SkillId })
+                  .IsUnique()
+                  .HasDatabaseName("uq_scoreprescriptions_prediction_skill");
         });
 
         // Cấu hình bảng SystemAlerts (Core Flow 6: Hệ thống cảnh báo sớm 3 cấp BR-04)

@@ -28,6 +28,7 @@ public class RecalculatePredictionCommandHandler
     private readonly IContentGrpcClient _contentGrpc;
     private readonly IIdentityGrpcClient? _identityGrpc;
     private readonly ILearningRoadmapRepository? _roadmapRepo;
+    private readonly IScorePrescriptionRepository? _prescriptionRepo;
     private readonly ILogger<RecalculatePredictionCommandHandler> _logger;
 
     public RecalculatePredictionCommandHandler(
@@ -39,7 +40,8 @@ public class RecalculatePredictionCommandHandler
         IContentGrpcClient contentGrpc,
         ILogger<RecalculatePredictionCommandHandler>? logger = null,
         IIdentityGrpcClient? identityGrpc = null,
-        ILearningRoadmapRepository? roadmapRepo = null)
+        ILearningRoadmapRepository? roadmapRepo = null,
+        IScorePrescriptionRepository? prescriptionRepo = null)
     {
         _predictionRepo = predictionRepo;
         _mockExamRepo = mockExamRepo;
@@ -49,6 +51,7 @@ public class RecalculatePredictionCommandHandler
         _contentGrpc = contentGrpc;
         _identityGrpc = identityGrpc;
         _roadmapRepo = roadmapRepo;
+        _prescriptionRepo = prescriptionRepo;
         _logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<RecalculatePredictionCommandHandler>.Instance;
     }
 
@@ -112,6 +115,54 @@ public class RecalculatePredictionCommandHandler
         };
 
         await _predictionRepo.AddAsync(prediction, cancellationToken);
+
+        // Lưu chuẩn hóa từng mục Toa bù điểm vào bảng ScorePrescriptions để nối sang chặng học P-L-A-R
+        if (_prescriptionRepo != null && optimalPrescriptions.Count > 0)
+        {
+            try
+            {
+                await _prescriptionRepo.SupersedeOpenForStudentAsync(studentId, prediction.PredictionId, cancellationToken);
+                var activeRoadmap = _roadmapRepo != null
+                    ? (await _roadmapRepo.GetActiveByStudentIdAsync(studentId, cancellationToken)
+                       ?? await _roadmapRepo.GetLatestByStudentIdAsync(studentId, cancellationToken))
+                    : null;
+
+                var nodeBySkill = activeRoadmap?.Nodes
+                    .GroupBy(n => n.SkillId)
+                    .ToDictionary(g => g.Key, g => g.First())
+                    ?? new Dictionary<Guid, RoadmapNode>();
+
+                var rows = optimalPrescriptions
+                    .Where(p => p.SkillId != Guid.Empty)
+                    .GroupBy(p => p.SkillId)
+                    .Select(g => g.First())
+                    .Select(p =>
+                    {
+                        nodeBySkill.TryGetValue(p.SkillId, out var linkedNode);
+                        return new ScorePrescription
+                        {
+                            PrescriptionItemId = Guid.NewGuid(),
+                            PredictionId = prediction.PredictionId,
+                            StudentId = studentId,
+                            SkillId = p.SkillId,
+                            RoadmapNodeId = linkedNode?.NodeId,
+                            EstimatedHours = Math.Round((decimal)Math.Max(0.5, p.StudyHoursNeeded), 1),
+                            ExpectedScoreGain = Math.Round((decimal)Math.Max(0.0, p.DeltaScore), 2),
+                            PriorityRank = p.PriorityRank,
+                            Status = p.IsRemedied ? "RESOLVED" : "RECOMMENDED",
+                            ResolvedAt = p.IsRemedied ? DateTime.UtcNow : null,
+                            CreatedAt = prediction.CreatedAt
+                        };
+                    })
+                    .ToList();
+
+                await _prescriptionRepo.AddRangeAsync(rows, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "[Flow 6] Không thể lưu bản ghi ScorePrescriptions cho Prediction {PredictionId}.", prediction.PredictionId);
+            }
+        }
 
         _logger.LogInformation(
             "[Flow 6] Recalculated prediction {PredictionId} for student {StudentId}: Predicted={Predicted} [{Min}-{Max}] SEM={Sem}, Target={Target}, Budget={Budget}h, Selected={Count}",
