@@ -70,7 +70,7 @@ public class GetClassHeatmapQueryHandler : IRequestHandler<GetClassHeatmapQuery,
             skillDomainMap
         );
 
-        string cacheKey = $"heatmap:v2:{request.ClassId}:{effectiveDomainCode ?? "all"}";
+        string cacheKey = $"heatmap:v3:{request.ClassId}:{effectiveDomainCode ?? "all"}";
 
         // 2. Kiểm tra bộ đệm Cache (< 300ms) khi không có bộ lọc động minMastery
         if (!request.MinMastery.HasValue)
@@ -169,8 +169,14 @@ public class GetClassHeatmapQueryHandler : IRequestHandler<GetClassHeatmapQuery,
             .GroupBy(c => c.SkillId)
             .ToDictionary(g => g.Key, g => g.ToList());
 
-        // 5. Tính toán nhất quán cột & cảnh báo sư phạm trực tiếp trên các ô thực tế (tránh lệch vì padding 0.10 cũ)
-        var columns = new List<HeatmapColumnDto>();
+        // 5. Tính toán nhất quán cột & cảnh báo sư phạm trực tiếp trên các ô thực tế
+        // Chuyên đề mới chỉ có 1–2 em chạm tới (< max(2, 25% sĩ số)) chưa đủ độ phủ để báo động đỏ cấp lớp hay chiếm Top Trọng tâm yếu
+        int enrolledCount = enrollments.Count;
+        int minSampleForClassAlert = enrolledCount >= 4
+            ? Math.Max(2, (int)Math.Ceiling(enrolledCount * 0.25))
+            : Math.Min(2, enrolledCount);
+
+        var evaluatedColumns = new List<(HeatmapColumnDto Column, bool HasSufficientSample, int StrugglingCount)>();
         var pedagogicalAlerts = new List<PedagogicalAlertDto>();
 
         foreach (var s in summaries)
@@ -185,31 +191,50 @@ public class GetClassHeatmapQueryHandler : IRequestHandler<GetClassHeatmapQuery,
             double strugglingRate = s.StrugglingRate;
             bool isBimodal = s.IsBimodal;
             string alertStatus = s.AlertStatus;
+            bool hasSufficientSample = false;
 
             if (cellsBySkill.TryGetValue(s.SkillId, out var skillCells) && skillCells.Count > 0)
             {
                 var plts = skillCells.Select(c => c.PltValue).ToList();
+                hasSufficientSample = plts.Count >= minSampleForClassAlert;
                 avgPlt = Math.Round(plts.Average(), 4);
                 strugglingCount = plts.Count(p => p < 0.50);
                 strugglingRate = Math.Round((double)strugglingCount / plts.Count, 4);
                 double variance = plts.Sum(p => Math.Pow(p - avgPlt, 2)) / plts.Count;
                 double stdDev = Math.Round(Math.Sqrt(variance), 4);
-                isBimodal = stdDev >= 0.28 && strugglingRate >= 0.30;
-                alertStatus = (strugglingRate >= 0.40 || avgPlt < 0.50)
-                    ? "CRITICAL_RED"
-                    : (strugglingRate >= 0.20 || avgPlt < 0.70 ? "WARNING_AMBER" : "SAFE_GREEN");
+                isBimodal = hasSufficientSample && stdDev >= 0.28 && strugglingRate >= 0.30;
+
+                if (!hasSufficientSample)
+                {
+                    alertStatus = (strugglingCount > 0 || avgPlt < 0.70) ? "WARNING_AMBER" : "SAFE_GREEN";
+                }
+                else
+                {
+                    alertStatus = (strugglingRate >= 0.40 || avgPlt < 0.50)
+                        ? "CRITICAL_RED"
+                        : (strugglingRate >= 0.20 || avgPlt < 0.70 ? "WARNING_AMBER" : "SAFE_GREEN");
+                }
+            }
+            else
+            {
+                isBimodal = false;
+                alertStatus = "SAFE_GREEN";
             }
 
-            columns.Add(new HeatmapColumnDto(
-                SkillId: s.SkillId,
-                SkillName: resolvedName,
-                DomainCode: resolvedDomain,
-                ClassAveragePlt: avgPlt,
-                AlertStatus: alertStatus,
-                IsBimodal: isBimodal
+            evaluatedColumns.Add((
+                Column: new HeatmapColumnDto(
+                    SkillId: s.SkillId,
+                    SkillName: resolvedName,
+                    DomainCode: resolvedDomain,
+                    ClassAveragePlt: avgPlt,
+                    AlertStatus: alertStatus,
+                    IsBimodal: isBimodal
+                ),
+                HasSufficientSample: hasSufficientSample,
+                StrugglingCount: strugglingCount
             ));
 
-            if (alertStatus == "CRITICAL_RED" || strugglingRate >= 0.40)
+            if (hasSufficientSample && (alertStatus == "CRITICAL_RED" || strugglingRate >= 0.40))
             {
                 pedagogicalAlerts.Add(new PedagogicalAlertDto(
                     SkillId: s.SkillId,
@@ -226,14 +251,18 @@ public class GetClassHeatmapQueryHandler : IRequestHandler<GetClassHeatmapQuery,
             }
         }
 
-        columns = columns
-            .OrderByDescending(c => c.AlertStatus == "CRITICAL_RED")
-            .ThenByDescending(c => c.AlertStatus == "WARNING_AMBER")
-            .ThenBy(c => c.ClassAveragePlt)
+        var columns = evaluatedColumns
+            .OrderByDescending(x => x.Column.AlertStatus == "CRITICAL_RED")
+            .ThenByDescending(x => x.HasSufficientSample)
+            .ThenByDescending(x => x.Column.AlertStatus == "WARNING_AMBER")
+            .ThenByDescending(x => x.StrugglingCount)
+            .ThenBy(x => x.Column.ClassAveragePlt)
+            .Select(x => x.Column)
             .ToList();
 
         pedagogicalAlerts = pedagogicalAlerts
-            .OrderByDescending(a => a.StrugglingRate)
+            .OrderByDescending(a => a.StrugglingCount)
+            .ThenByDescending(a => a.StrugglingRate)
             .ToList();
 
         // 6. Dựng hàng học sinh

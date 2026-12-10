@@ -72,22 +72,17 @@ public class GetMockExamDetailQueryHandler : IRequestHandler<GetMockExamDetailQu
 
         var deduplicatedAnswers = DeduplicateAnswers(submission.Answers);
 
-        var savedAnswers = deduplicatedAnswers.ToDictionary(a => a.QuestionId);
-        // Review the complete exam, including questions absent from legacy submissions.
-        var questionIds = (answerKeys?.Keys ?? Enumerable.Empty<Guid>())
-            .Union(savedAnswers.Keys)
-            .ToList();
-        var answerDtos = questionIds
-            .Select((questionId, idx) =>
+        // Review only questions recorded in this attempt; catalog keys enrich their content and taxonomy.
+        var answerDtos = deduplicatedAnswers
+            .Select((a, idx) =>
             {
                 ExamQuestionKeyDto? keyInfo = null;
-                answerKeys?.TryGetValue(questionId, out keyInfo);
-                savedAnswers.TryGetValue(questionId, out var a);
+                answerKeys?.TryGetValue(a.QuestionId, out keyInfo);
                 return new MockExamAnswerDetailDto(
-                    QuestionId: questionId,
-                    SelectedOption: a?.SelectedOption,
-                    IsCorrect: a?.IsCorrect ?? false,
-                    TimeSpentSeconds: a?.TimeSpentSeconds ?? 0,
+                    QuestionId: a.QuestionId,
+                    SelectedOption: a.SelectedOption,
+                    IsCorrect: a.IsCorrect,
+                    TimeSpentSeconds: a.TimeSpentSeconds,
                     CorrectOption: keyInfo?.CorrectOption,
                     QuestionOrder: keyInfo?.QuestionOrder > 0 ? keyInfo.QuestionOrder : idx + 1,
                     Content: keyInfo?.Content,
@@ -101,7 +96,7 @@ public class GetMockExamDetailQueryHandler : IRequestHandler<GetMockExamDetailQu
                     DomainName: keyInfo?.DomainName,
                     DomainCode: keyInfo?.DomainCode,
                     SubjectName: keyInfo?.SubjectName,
-                    HasRecordedAnswer: a != null
+                    HasRecordedAnswer: true
                 );
             })
             .OrderBy(a => a.QuestionOrder)
@@ -120,7 +115,7 @@ public class GetMockExamDetailQueryHandler : IRequestHandler<GetMockExamDetailQu
             submission.ExamType,
             submission.TotalScore,
             submission.TotalCorrect,
-            Math.Max(submission.TotalQuestions, answerDtos.Count),
+            submission.TotalQuestions,
             submission.TotalTimeSpentSeconds,
             submission.StartedAt,
             submission.CompletedAt,

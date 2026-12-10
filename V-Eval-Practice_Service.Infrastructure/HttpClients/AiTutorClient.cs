@@ -398,6 +398,50 @@ public class AiTutorClient : IAiTutorClient
         return null;
     }
 
+    public Task<OverrideExemplarResponseDto?> OverrideExemplarAsync(
+        Guid interactionId,
+        OverrideExemplarRequestPayload payload,
+        CancellationToken cancellationToken = default)
+        => PostJsonAsync<OverrideExemplarRequestPayload, OverrideExemplarResponseDto>(
+            $"{_serviceUrl}/api/v1/socratic/interactions/{interactionId}/override-exemplar",
+            payload,
+            "override-exemplar",
+            cancellationToken);
+
+    public Task<AddNewTrapResponseDto?> AddNewTrapAsync(
+        Guid interactionId,
+        AddNewTrapRequestPayload payload,
+        CancellationToken cancellationToken = default)
+        => PostJsonAsync<AddNewTrapRequestPayload, AddNewTrapResponseDto>(
+            $"{_serviceUrl}/api/v1/socratic/interactions/{interactionId}/add-trap",
+            payload,
+            "add-trap",
+            cancellationToken);
+
+    private async Task<TRes?> PostJsonAsync<TReq, TRes>(
+        string endpoint,
+        TReq payload,
+        string actionName,
+        CancellationToken cancellationToken) where TRes : class
+    {
+        _logger.LogInformation("Gửi yêu cầu {Action} tới AI Tutor Engine {Endpoint}", actionName, endpoint);
+        try
+        {
+            var response = await _httpClient.PostAsJsonAsync(endpoint, payload, JsonOptions, cancellationToken);
+            if (response.IsSuccessStatusCode)
+            {
+                return await response.Content.ReadFromJsonAsync<TRes>(JsonOptions, cancellationToken);
+            }
+            var err = await response.Content.ReadAsStringAsync(cancellationToken);
+            _logger.LogWarning("{Action} thất bại {StatusCode}: {Error}", actionName, response.StatusCode, err);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Lỗi khi gọi {Action} {Endpoint}", actionName, endpoint);
+        }
+        return null;
+    }
+
     /// <summary>
     /// Lấy danh sách lịch sử tương tác học tập phục vụ Mentor kiểm duyệt.
     /// </summary>

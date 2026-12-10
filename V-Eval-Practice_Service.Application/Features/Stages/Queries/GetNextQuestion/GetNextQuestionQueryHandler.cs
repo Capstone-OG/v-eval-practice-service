@@ -97,7 +97,7 @@ public class GetNextQuestionQueryHandler : IRequestHandler<GetNextQuestionQuery,
                 foreach (var q in quizResult.Questions)
                 {
                     double diffB = MapDifficultyToParamB(q.DifficultyLevel);
-                    double discA = 1.20;
+                    double discA = q.ItemDiscriminationA > 0 ? Math.Clamp(q.ItemDiscriminationA, 0.35, 2.50) : 1.20;
 
                     candidatePool.Add(new CandidateQuestion(
                         q.QuestionId,

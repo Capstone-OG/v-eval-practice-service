@@ -16,8 +16,12 @@ namespace V_Eval_Practice_Service.Tests.Features.MockExams;
 
 public class GetMockExamDetailQueryHandlerTests
 {
-    [Fact]
-    public async Task Handle_LegacyThirtyAnswers_ReturnsAll120QuestionsWithoutInventingAnswersOrChangingScore()
+    [Theory]
+    [InlineData(30)]
+    [InlineData(116)]
+    [InlineData(119)]
+    [InlineData(120)]
+    public async Task Handle_PreservesAttemptQuestionCountWithoutAddingCatalogQuestions(int questionCount)
     {
         var submissionId = Guid.NewGuid();
         var examId = Guid.NewGuid();
@@ -27,8 +31,8 @@ public class GetMockExamDetailQueryHandlerTests
         var submission = new ExamSubmission
         {
             SubmissionId = submissionId, ExamId = examId, StudentId = Guid.NewGuid(),
-            ExamType = "MOCK_EXAM", TotalQuestions = 30, TotalCorrect = 22, TotalScore = 880,
-            Answers = keys.Values.Take(30).Select(k => new SubmissionAnswer
+            ExamType = "MOCK_EXAM", TotalQuestions = questionCount, TotalCorrect = 22, TotalScore = 880,
+            Answers = keys.Values.Take(questionCount).Select(k => new SubmissionAnswer
             {
                 AnswerId = Guid.NewGuid(), QuestionId = k.QuestionId,
                 SelectedOption = "A", IsCorrect = k.QuestionOrder <= 22
@@ -45,14 +49,13 @@ public class GetMockExamDetailQueryHandlerTests
             NullLogger<GetMockExamDetailQueryHandler>.Instance);
         var result = await handler.Handle(new GetMockExamDetailQuery(submissionId), CancellationToken.None);
         result.IsSuccess.Should().BeTrue();
-        result.Value!.TotalQuestions.Should().Be(120);
-        result.Value.Answers.Should().HaveCount(120);
-        result.Value.Answers.Count(a => a.HasRecordedAnswer).Should().Be(30);
-        result.Value.Answers.Where(a => !a.HasRecordedAnswer).Should().OnlyContain(a => a.SelectedOption == null && !a.IsCorrect);
+        result.Value!.TotalQuestions.Should().Be(questionCount);
+        result.Value.Answers.Should().HaveCount(questionCount);
+        result.Value.Answers.Should().OnlyContain(a => a.HasRecordedAnswer && a.DomainCode == "DOM_LANG");
         result.Value.TotalScore.Should().Be(880);
         result.Value.TotalCorrect.Should().Be(22);
-        submission.Answers.Should().HaveCount(30);
-        submission.TotalQuestions.Should().Be(30);
+        submission.Answers.Should().HaveCount(questionCount);
+        submission.TotalQuestions.Should().Be(questionCount);
     }
 
     [Fact]

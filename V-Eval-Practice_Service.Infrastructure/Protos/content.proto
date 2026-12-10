@@ -60,6 +60,7 @@ message QuestionSummary {
   string skill_id = 2;
   string difficulty = 3;
   string title = 4;
+  double item_discrimination_a = 5;
 }
 
 message GetQuestionsByDifficultyResponse {
@@ -88,6 +89,7 @@ message GetQuestionDetailResponse {
   string domain_name = 9;
   string domain_code = 10;
   string subject_name = 11;
+  double item_discrimination_a = 12;
 }
 
 message GetExamAnswerKeyRequest {
@@ -112,6 +114,7 @@ message QuestionAnswerKey {
   string subject_name = 15;
   string chapter_name = 16;
   string lesson_name = 17;
+  double item_discrimination_a = 18;
 }
 
 message GetExamAnswerKeyResponse {
@@ -142,6 +145,7 @@ message QuizQuestionItem {
   string passage_title = 8;
   string passage_content = 9;
   string passage_image_url = 10;
+  double item_discrimination_a = 11;
 }
 
 message GetMilestoneQuizResponse {

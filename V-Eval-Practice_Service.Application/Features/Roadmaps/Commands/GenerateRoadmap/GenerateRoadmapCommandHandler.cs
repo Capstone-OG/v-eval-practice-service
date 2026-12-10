@@ -280,18 +280,166 @@ public class GenerateRoadmapCommandHandler : IRequestHandler<GenerateRoadmapComm
             }
         }
 
-        // Phần 1 (WEAK): Topological Sort ưu tiên yếu nhất & trọng số cao nhất
-        var weakIdSet = weakPatterns.Select(s => s.SkillId).ToHashSet();
-        var weakPrereqs = weakPatterns.ToDictionary(
-            s => s.SkillId,
-            s => s.PrerequisiteIds.Where(pid => weakIdSet.Contains(pid)).ToList());
-        var weakMetadata = weakPatterns.ToDictionary(
-            s => s.SkillId,
-            s => new SkillSortMetadata(s.SkillId, measuredPltBySkill[s.SkillId], s.Weight, IsWeak: true));
+        // Phần 1 (WEAK + Mở rộng lân cận ±1 trên DAG theo từng miền kiến thức):
+        // Với mỗi kỹ năng hổng phát hiện từ bài thi đầu vào 30 câu, tự động kéo kèm:
+        //   - 1 kỹ năng liền kề TRƯỚC (Tiên quyết trực tiếp trong DB2, hoặc dạng liền trước cùng môn/lớp) -> đảm bảo nền tảng
+        //   - 1 kỹ năng liền kề SAU (Kế tiếp trực tiếp trong DB2, hoặc dạng liền sau cùng môn/lớp) -> củng cố & mở rộng
+        // Nhờ đó nhánh ưu tiên cá nhân hóa vừa đủ chiều sâu (~3x số lỗ hổng), vừa giữ chặt trình tự tiên quyết DAG,
+        // rồi sau khi học hết nhánh ưu tiên sẽ nối liền sang lộ trình chuẩn (Phần 2: UNASSESSED).
+        var canonicalOrderedPatterns = learningPatterns
+            .OrderBy(s => GetSubjectSortOrder(s.SubjectName))
+            .ThenBy(s => InferGradeLevel(s.ChapterName, s.LessonName, s.Name) is var g && g == 0 ? 99 : g)
+            .ThenBy(s => ExtractChapterNumber(s.ChapterName))
+            .ThenBy(s => s.ChapterName)
+            .ThenBy(s => ExtractLessonNumber(s.LessonName))
+            .ThenBy(s => s.LessonName)
+            .ThenBy(s => s.Name)
+            .ToList();
 
-        var sortedWeakIds = weakPatterns.Count > 0
-            ? _topologicalSorter.Sort(weakPatterns.Select(s => s.SkillId).ToList(), weakPrereqs, weakMetadata)
+        var canonicalTrackGroups = canonicalOrderedPatterns
+            .GroupBy(s => $"{s.DomainCode}::{s.SubjectName}", StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+
+        var masteredOrHighSet = measuredPltBySkill
+            .Where(kv => kv.Value >= 0.85 || assessmentStatusBySkill.GetValueOrDefault(kv.Key) == "MASTERED")
+            .Select(kv => kv.Key)
+            .ToHashSet();
+
+        var expandedPrioritySet = new HashSet<Guid>();
+        var syntheticPriorityEdges = new List<(Guid PrereqId, Guid TargetId)>();
+
+        foreach (var weakSkill in weakPatterns)
+        {
+            expandedPrioritySet.Add(weakSkill.SkillId);
+
+            string trackKey = $"{weakSkill.DomainCode}::{weakSkill.SubjectName}";
+            canonicalTrackGroups.TryGetValue(trackKey, out var trackList);
+            int idxInTrack = trackList != null
+                ? trackList.FindIndex(x => x.SkillId == weakSkill.SkillId)
+                : -1;
+
+            // 1. Chọn 1 kỹ năng liền kề TRƯỚC (Tiên quyết cùng miền, chưa đạt vững >= 85%)
+            Guid? prevNeighborId = prerequisitesMap.TryGetValue(weakSkill.SkillId, out var dbPre)
+                ? dbPre.FirstOrDefault(pid =>
+                    skillMap.TryGetValue(pid, out var pSk) &&
+                    string.Equals(pSk.DomainCode, weakSkill.DomainCode, StringComparison.OrdinalIgnoreCase) &&
+                    !masteredOrHighSet.Contains(pid))
+                : Guid.Empty;
+
+            if (prevNeighborId == Guid.Empty && trackList != null && idxInTrack > 0)
+            {
+                var candidate = trackList[idxInTrack - 1];
+                if (!masteredOrHighSet.Contains(candidate.SkillId))
+                {
+                    prevNeighborId = candidate.SkillId;
+                }
+            }
+
+            if (prevNeighborId.HasValue && prevNeighborId.Value != Guid.Empty && prevNeighborId.Value != weakSkill.SkillId)
+            {
+                expandedPrioritySet.Add(prevNeighborId.Value);
+                syntheticPriorityEdges.Add((prevNeighborId.Value, weakSkill.SkillId));
+            }
+
+            // 2. Chọn 1 kỹ năng liền kề SAU (Kế tiếp cùng miền, chưa đạt vững >= 85%)
+            Guid? nextNeighborId = adjacencyList.TryGetValue(weakSkill.SkillId, out var dbNext)
+                ? dbNext.FirstOrDefault(nid =>
+                    skillMap.TryGetValue(nid, out var nSk) &&
+                    string.Equals(nSk.DomainCode, weakSkill.DomainCode, StringComparison.OrdinalIgnoreCase) &&
+                    !masteredOrHighSet.Contains(nid))
+                : Guid.Empty;
+
+            if (nextNeighborId == Guid.Empty && trackList != null && idxInTrack >= 0 && idxInTrack < trackList.Count - 1)
+            {
+                var candidate = trackList[idxInTrack + 1];
+                if (!masteredOrHighSet.Contains(candidate.SkillId))
+                {
+                    nextNeighborId = candidate.SkillId;
+                }
+            }
+
+            if (nextNeighborId.HasValue && nextNeighborId.Value != Guid.Empty && nextNeighborId.Value != weakSkill.SkillId)
+            {
+                expandedPrioritySet.Add(nextNeighborId.Value);
+                syntheticPriorityEdges.Add((weakSkill.SkillId, nextNeighborId.Value));
+            }
+        }
+
+        // Loại bỏ các kỹ năng lân cận đã được kéo lên Phần 1 khỏi Phần 2 để không trùng lặp
+        unassessedPatterns = unassessedPatterns
+            .Where(s => !expandedPrioritySet.Contains(s.SkillId))
+            .ToList();
+
+        var priorityPatterns = expandedPrioritySet
+            .Where(id => skillMap.ContainsKey(id))
+            .Select(id => skillMap[id])
+            .ToList();
+
+        var priorityPrereqs = priorityPatterns.ToDictionary(
+            s => s.SkillId,
+            s => s.PrerequisiteIds.Where(pid => expandedPrioritySet.Contains(pid)).Distinct().ToList());
+
+        // Xây đồ thị thuận (prereq -> targets) để kiểm tra DFS chặn tuyệt đối mọi chu trình độ dài >= 2 khi thêm cạnh lân cận ±1
+        var priorityForward = priorityPatterns.ToDictionary(s => s.SkillId, _ => new List<Guid>());
+        foreach (var (tgtId, preList) in priorityPrereqs)
+        {
+            foreach (var preId in preList)
+            {
+                if (priorityForward.TryGetValue(preId, out var fwd))
+                {
+                    fwd.Add(tgtId);
+                }
+            }
+        }
+
+        bool PriorityCanReach(Guid start, Guid target)
+        {
+            var stack = new Stack<Guid>();
+            var seen = new HashSet<Guid>();
+            stack.Push(start);
+            while (stack.Count > 0)
+            {
+                var u = stack.Pop();
+                if (u == target) return true;
+                if (!seen.Add(u)) continue;
+                if (priorityForward.TryGetValue(u, out var nexts))
+                {
+                    foreach (var v in nexts)
+                    {
+                        if (!seen.Contains(v)) stack.Push(v);
+                    }
+                }
+            }
+            return false;
+        }
+
+        foreach (var (preId, tgtId) in syntheticPriorityEdges)
+        {
+            if (preId == tgtId) continue;
+            if (!priorityPrereqs.TryGetValue(tgtId, out var list) || list.Contains(preId)) continue;
+            if (PriorityCanReach(tgtId, preId)) continue; // Chặn tuyệt đối mọi chu trình độ dài 2, 3, ..., N
+            list.Add(preId);
+            if (priorityForward.TryGetValue(preId, out var fwd))
+            {
+                fwd.Add(tgtId);
+            }
+        }
+
+        var priorityMetadata = priorityPatterns.ToDictionary(
+            s => s.SkillId,
+            s => new SkillSortMetadata(
+                s.SkillId,
+                measuredPltBySkill.GetValueOrDefault(s.SkillId, 0.25),
+                s.Weight,
+                IsWeak: assessmentStatusBySkill.GetValueOrDefault(s.SkillId) == "WEAK"));
+
+        var sortedWeakIds = priorityPatterns.Count > 0
+            ? _topologicalSorter.Sort(priorityPatterns.Select(s => s.SkillId).ToList(), priorityPrereqs, priorityMetadata)
             : new List<Guid>();
+
+        _logger.LogInformation(
+            "[RoadmapGen] Mở rộng lân cận ±1 trên DAG: {WeakCount} lỗ hổng đầu vào -> {PriorityCount} chặng ưu tiên (kèm tiên quyết & nối tiếp), nối tiếp {UnassessedCount} chặng lộ trình chuẩn.",
+            weakPatterns.Count, sortedWeakIds.Count, unassessedPatterns.Count);
 
         // Phần 2 (UNASSESSED — nối tiếp lộ trình học từ đầu đến cuối):
         // Sắp xếp chuẩn trình tự SGK: Miền yếu trước -> Môn học -> Lớp 10 -> Lớp 11 -> Lớp 12 -> Chương 1..N (số tự nhiên) -> Bài 1..M (số tự nhiên) -> Tên dạng bài

@@ -27,6 +27,9 @@ public static class PracticeFlow2SchemaEnsurer
             if (_initialized) return;
 
             const string ddl = """
+                ALTER TABLE v_eval_practice."ClassGroups"
+                    ADD COLUMN IF NOT EXISTS "remedial_schedule_json" text;
+
                 ALTER TABLE v_eval_practice."SystemAlerts"
                     ADD COLUMN IF NOT EXISTS "escalated_at" timestamptz,
                     ADD COLUMN IF NOT EXISTS "escalated_by" uuid,

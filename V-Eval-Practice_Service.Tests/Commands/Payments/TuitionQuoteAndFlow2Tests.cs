@@ -25,7 +25,7 @@ namespace V_Eval_Practice_Service.Tests.Commands.Payments;
 public class TuitionQuoteAndFlow2Tests
 {
     [Fact]
-    public void Calculate_KhanhVyFreshCourseWith8ExemptSessions_ShouldCharge32SessionsEquals320000()
+    public void Calculate_FreshCourseAt0Percent_ShouldChargeFullOriginalPriceWithoutExemptions()
     {
         var studentId = Guid.NewGuid();
         var course = new Course
@@ -46,7 +46,7 @@ public class TuitionQuoteAndFlow2Tests
                 Guid.NewGuid(),
                 $"Chuyên đề {i + 1}",
                 StudentKMeansClusterer.CodeMath,
-                i < 8 ? 0.90 : 0.45)) // 8 buổi đã vững >= 85%
+                i < 8 ? 0.90 : 0.45)) // Dù có kỹ năng >= 85%, khóa mới vẫn tính nguyên giá
             .ToList();
 
         var quote = TuitionQuoteCalculator.Calculate(
@@ -61,14 +61,16 @@ public class TuitionQuoteAndFlow2Tests
         quote.TotalSessions.Should().Be(40);
         quote.PassedSessions.Should().Be(0);
         quote.RemainingSessions.Should().Be(40);
-        quote.ExemptSessions.Should().Be(8);
+        quote.ExemptSessions.Should().Be(0);
         quote.MakeupSessions.Should().Be(0);
-        quote.PayableSessions.Should().Be(32);
+        quote.PayableSessions.Should().Be(40);
         quote.UnitPrice.Should().Be(10000m);
+        quote.MakeupUnitPrice.Should().Be(0m);
         quote.OriginalAmount.Should().Be(400000m);
-        quote.DiscountAmount.Should().Be(80000m);
-        quote.FinalAmount.Should().Be(320000m);
-        quote.ExemptSkills.Should().HaveCount(8);
+        quote.DiscountAmount.Should().Be(0m);
+        quote.FinalAmount.Should().Be(400000m);
+        quote.ExemptSkills.Should().BeEmpty();
+        quote.MakeupSkills.Should().BeEmpty();
         quote.PlacementPreview.Should().NotBeNull();
         quote.PlacementPreview!.DominantWeakDomainCode.Should().Be(StudentKMeansClusterer.CodeMath);
         quote.PlacementPreview.RecommendedTier.Should().Be("ACCELERATED");
@@ -102,18 +104,19 @@ public class TuitionQuoteAndFlow2Tests
         quote.CourseProgressPct.Should().Be(80m);
         quote.IsEnrollmentClosed.Should().BeTrue();
         quote.BlockReason.Should().Contain("80%").And.Contain("30%");
-        quote.FinalAmount.Should().Be(0m);
+        quote.PassedSessions.Should().Be(32);
+        quote.RemainingSessions.Should().Be(8);
+        quote.DiscountAmount.Should().Be(320000m);
+        quote.FinalAmount.Should().Be(80000m);
         quote.SuggestedCourse.Should().NotBeNull();
         quote.SuggestedCourse!.Code.Should().Be("KHOA2_2026");
     }
 
     [Fact]
-    public void Calculate_MidCourseJoinAt20Percent_ShouldNotDoubleSubtractPassedSessionsAndShouldAddMakeup()
+    public void Calculate_MidCourseJoinAt20Percent_ShouldDeductPassedSessionsOnlyWithoutVideoOrExemptions()
     {
-        // Lớp đã chạy 8/40 buổi (20% <= 30% nên vẫn cho phép ghép ngang).
-        // Buổi 1..8 (S_passed): em vững 5 buổi (>=0.85) và hổng 3 buổi (<0.70) => 3 video record chữa đề (20% đơn giá = 2k/video).
-        // Buổi 9..40 (S_remain = 32): em vững 6 buổi (>=0.85) => Exempt = 6.
-        // Kết quả phải đóng = (32 - 6) * 10k + 3 * 2k = 260,000 + 6,000 = 266,000đ.
+        // Lớp đã chạy 8/40 buổi (20% <= 30%): trừ thẳng 8 buổi đã qua (80.000đ),
+        // không tính miễn giảm 85% và không thu thêm tiền video record => đóng đúng 32 * 10.000 = 320.000đ.
         var course = new Course
         {
             CourseId = Guid.NewGuid(),
@@ -129,12 +132,7 @@ public class TuitionQuoteAndFlow2Tests
         var skills = new List<CourseSkillAssessmentItem>();
         for (int i = 0; i < 40; i++)
         {
-            double mastery;
-            if (i < 8)
-                mastery = i < 3 ? 0.40 : 0.90; // 3 weak + 5 mastered in S_passed
-            else
-                mastery = i < 14 ? 0.90 : 0.60; // 6 mastered in S_remain
-
+            double mastery = i < 8 ? (i < 3 ? 0.40 : 0.90) : (i < 14 ? 0.90 : 0.60);
             skills.Add(new CourseSkillAssessmentItem(Guid.NewGuid(), $"Skill {i + 1}", StudentKMeansClusterer.CodeLang, mastery));
         }
 
@@ -148,18 +146,19 @@ public class TuitionQuoteAndFlow2Tests
         quote.CourseProgressPct.Should().Be(20m);
         quote.PassedSessions.Should().Be(8);
         quote.RemainingSessions.Should().Be(32);
-        quote.ExemptSessions.Should().Be(6);
-        quote.MakeupSessions.Should().Be(3);
-        quote.PayableSessions.Should().Be(29);
-        quote.MakeupUnitPrice.Should().Be(2000m);
-        quote.FinalAmount.Should().Be(266000m);
+        quote.ExemptSessions.Should().Be(0);
+        quote.MakeupSessions.Should().Be(0);
+        quote.PayableSessions.Should().Be(32);
+        quote.MakeupUnitPrice.Should().Be(0m);
+        quote.DiscountAmount.Should().Be(80000m);
+        quote.FinalAmount.Should().Be(320000m);
     }
 
     [Fact]
-    public void Calculate_Diagnostic20SkillsWith5MasteredAmongUnassessedTree_ShouldProportionallyExemptAndMakeup()
+    public void Calculate_MidCourseJoinAt30Percent_ShouldDeduct12ElapsedSessionsAndCharge280000()
     {
-        // Thực tế sau bài 30 câu: chỉ đo trực tiếp 20 dạng bài (5 dạng đạt 98%, 15 dạng đạt 5%),
-        // xen kẽ thêm các kỹ năng chưa đo trong cây khung chương trình.
+        // Khóa Đợt 1 đã qua 30% (12 buổi): trừ thẳng 120.000đ, chỉ thu 28 buổi còn lại = 280.000đ.
+        // Khóa mới Đợt 2 (0%): nguyên giá 400.000đ.
         var course = new Course
         {
             CourseId = Guid.NewGuid(),
@@ -181,21 +180,19 @@ public class TuitionQuoteAndFlow2Tests
         for (int i = 0; i < 60; i++)
             skills.Add(new CourseSkillAssessmentItem(Guid.NewGuid(), $"Unassessed {i + 1}", StudentKMeansClusterer.CodeNatSci, null));
 
-        // 1. Khóa mới 0% (40 buổi còn lại): miễn 40 * (5/20) = 10 buổi -> đóng 30 buổi = 300.000đ
         var freshQuote = TuitionQuoteCalculator.Calculate(
             Guid.NewGuid(),
             course,
             new CourseProgressMetrics(0, 40, null, null, DateOnly.FromDateTime(DateTime.UtcNow)),
             skills);
 
-        freshQuote.ExemptSessions.Should().Be(10);
+        freshQuote.ExemptSessions.Should().Be(0);
         freshQuote.MakeupSessions.Should().Be(0);
-        freshQuote.PayableSessions.Should().Be(30);
-        freshQuote.FinalAmount.Should().Be(300000m);
-        freshQuote.ExemptSkills.Should().HaveCount(5);
+        freshQuote.PayableSessions.Should().Be(40);
+        freshQuote.DiscountAmount.Should().Be(0m);
+        freshQuote.FinalAmount.Should().Be(400000m);
+        freshQuote.ExemptSkills.Should().BeEmpty();
 
-        // 2. Khóa đang học 30% (12 buổi đã qua, 28 buổi còn lại): miễn Round(28 * 5/20) = 7, record yếu Round(12 * 15/20) = 9
-        // => 21 buổi chữa đề chính * 10k + 9 video record * 2k = 210.000 + 18.000 = 228.000đ (rẻ hơn hẳn 300.000đ của Đợt 2).
         var midQuote = TuitionQuoteCalculator.Calculate(
             Guid.NewGuid(),
             course,
@@ -204,13 +201,14 @@ public class TuitionQuoteAndFlow2Tests
 
         midQuote.PassedSessions.Should().Be(12);
         midQuote.RemainingSessions.Should().Be(28);
-        midQuote.ExemptSessions.Should().Be(7);
-        midQuote.MakeupSessions.Should().Be(9);
-        midQuote.PayableSessions.Should().Be(30);
-        midQuote.MakeupUnitPrice.Should().Be(2000m);
-        midQuote.FinalAmount.Should().Be(228000m);
-        midQuote.DiscountAmount.Should().Be(172000m);
-        midQuote.ExemptSkills.Should().HaveCount(5);
+        midQuote.ExemptSessions.Should().Be(0);
+        midQuote.MakeupSessions.Should().Be(0);
+        midQuote.PayableSessions.Should().Be(28);
+        midQuote.MakeupUnitPrice.Should().Be(0m);
+        midQuote.FinalAmount.Should().Be(280000m);
+        midQuote.DiscountAmount.Should().Be(120000m);
+        midQuote.ExemptSkills.Should().BeEmpty();
+        midQuote.MakeupSkills.Should().BeEmpty();
     }
 
     [Fact]
@@ -288,19 +286,20 @@ public class TuitionQuoteAndFlow2Tests
 
         quoteServiceMock.Setup(q => q.CalculateQuoteAsync(studentId, courseId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new TuitionQuoteResponseDto(
-                studentId, courseId, "K2", "Khóa 2 Mới",
+                studentId, courseId, "K2", "Khóa Đang Chạy 30%",
                 IsEnrollmentClosed: false, BlockReason: null, SuggestedCourse: null,
-                CourseProgressPct: 0m, TotalSessions: 40, PassedSessions: 0, RemainingSessions: 40,
-                ExemptSessions: 8, MakeupSessions: 0, PayableSessions: 32,
-                UnitPrice: 10000m, OriginalAmount: 400000m, DiscountAmount: 80000m, FinalAmount: 320000m,
-                MaxEnrollmentProgressPct: 30m, ExemptMasteryThreshold: 0.85m,
+                CourseProgressPct: 30m, TotalSessions: 40, PassedSessions: 12, RemainingSessions: 28,
+                ExemptSessions: 0, MakeupSessions: 0, PayableSessions: 28,
+                UnitPrice: 10000m, OriginalAmount: 400000m, DiscountAmount: 120000m, FinalAmount: 280000m,
+                MaxEnrollmentProgressPct: 30m, ExemptMasteryThreshold: 0m,
                 HasDiagnosticBaseline: true, AssessedSkillCount: 40,
                 ExemptSkills: Array.Empty<TuitionSkillItemDto>(),
                 MakeupSkills: Array.Empty<TuitionSkillItemDto>(),
-                PlacementPreview: null));
+                PlacementPreview: null,
+                MakeupUnitPrice: 0m));
 
         payOsMock.Setup(p => p.CreatePaymentLinkAsync(
-                It.IsAny<long>(), 320000m, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                It.IsAny<long>(), 280000m, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((long code, decimal _, string _, string _, string _, CancellationToken _) =>
                 new PaymentLinkResultDto(code, "https://pay.payos.vn/web/abc", "link-1", "PENDING", null));
 
@@ -312,14 +311,14 @@ public class TuitionQuoteAndFlow2Tests
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        result.Value.Amount.Should().Be(320000m);
-        result.Value.PayableSessions.Should().Be(32);
-        result.Value.ExemptSessions.Should().Be(8);
+        result.Value.Amount.Should().Be(280000m);
+        result.Value.PayableSessions.Should().Be(28);
+        result.Value.ExemptSessions.Should().Be(0);
 
         capturedPayment.Should().NotBeNull();
-        capturedPayment!.Amount.Should().Be(320000m);
-        capturedPayment.ExemptSessions.Should().Be(8);
-        capturedPayment.PayableSessions.Should().Be(32);
+        capturedPayment!.Amount.Should().Be(280000m);
+        capturedPayment.ExemptSessions.Should().Be(0);
+        capturedPayment.PayableSessions.Should().Be(28);
         capturedPayment.TargetScore.Should().Be(950);
     }
 

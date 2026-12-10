@@ -217,4 +217,101 @@ public class AiTutorWorkflowTests
         valid.Result.Should().NotBeNull();
         valid.Result!.WorkflowStatus.Should().Be("APPROVED_BY_MANAGER");
     }
+
+    [Fact]
+    public async Task GetEnrichedInteractions_WhenTeacherOnly_ShouldForceReportedOnlyAndFilterOutUnreportedOrOtherClassStudents()
+    {
+        var teacherA = Guid.NewGuid();
+        var teacherB = Guid.NewGuid();
+        var studentInClassA = Guid.NewGuid();
+        var studentInClassB = Guid.NewGuid();
+        var classA = Guid.NewGuid();
+        var classB = Guid.NewGuid();
+        var campusId = Guid.NewGuid();
+
+        var reportedStudentA = BuildRawItem(studentInClassA) with { StudentReported = true };
+        var unreportedStudentA = BuildRawItem(studentInClassA) with
+        {
+            StudentReported = false,
+            WorkflowStatus = null,
+            MentorResolution = null
+        };
+        var reportedStudentB = BuildRawItem(studentInClassB) with { StudentReported = true };
+
+        var aiClient = new Mock<IAiTutorClient>();
+        // Even if caller passes reportedOnly: false, Teacher role MUST force reportedOnly: true
+        aiClient.Setup(c => c.GetInteractionsAsync(true, 50, 0, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<TutorInteractionItemDto> { reportedStudentA, unreportedStudentA, reportedStudentB });
+
+        var identityClient = new Mock<IIdentityGrpcClient>();
+        identityClient.Setup(c => c.GetStudentNamesAsync(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<Guid, string>
+            {
+                [studentInClassA] = "Học sinh Lớp A",
+                [studentInClassB] = "Học sinh Lớp B"
+            });
+
+        var enrollmentRepo = new Mock<IClassEnrollmentRepository>();
+        enrollmentRepo.Setup(r => r.GetStudentClassContextsAsync(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<(Guid StudentId, Guid ClassId, string ClassName, Guid? CampusId, Guid? TeacherId)>
+            {
+                (studentInClassA, classA, "Lớp Toán A", campusId, teacherA),
+                (studentInClassB, classB, "Lớp Toán B", campusId, teacherB)
+            });
+
+        var result = await AiTutorWorkflowService.GetEnrichedInteractionsAsync(
+            aiClient.Object,
+            identityClient.Object,
+            enrollmentRepo.Object,
+            reportedOnly: false,
+            limit: 50,
+            offset: 0,
+            isTeacherOnly: true,
+            callerUserId: teacherA,
+            logger: Mock.Of<ILogger>(),
+            CancellationToken.None);
+
+        aiClient.Verify(c => c.GetInteractionsAsync(true, 50, 0, It.IsAny<CancellationToken>()), Times.Once);
+        result.Should().HaveCount(1);
+        result[0].StudentId.Should().Be(studentInClassA.ToString());
+        result[0].ClassId.Should().Be(classA.ToString());
+    }
+
+    [Fact]
+    public async Task SubmitOverrideExemplarAndAddNewTrap_ShouldValidateAndForwardPayloads()
+    {
+        var interactionId = Guid.NewGuid();
+        var archetypeId = Guid.NewGuid();
+        var aiClient = new Mock<IAiTutorClient>();
+
+        var invalidEx = await AiTutorWorkflowService.SubmitOverrideExemplarAsync(
+            aiClient.Object, interactionId, "abc", null, "a", null, archetypeId, CancellationToken.None);
+        invalidEx.IsValid.Should().BeFalse();
+
+        var invalidTrap = await AiTutorWorkflowService.SubmitAddNewTrapAsync(
+            aiClient.Object, interactionId, "T", "short", "hi", "B", "TRAP_1", archetypeId, CancellationToken.None);
+        invalidTrap.IsValid.Should().BeFalse();
+
+        aiClient.Setup(c => c.OverrideExemplarAsync(
+                interactionId,
+                It.Is<OverrideExemplarRequestPayload>(p => p.GoldenSolution == "Bước 1: ..." && p.CorrectOption == "B" && p.ArchetypePatternId == archetypeId),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new OverrideExemplarResponseDto(Guid.NewGuid().ToString(), archetypeId.ToString(), "Saved"));
+
+        aiClient.Setup(c => c.AddNewTrapAsync(
+                interactionId,
+                It.Is<AddNewTrapRequestPayload>(p => p.TrapName == "Nhầm dấu" && p.WrongOption == "B" && p.ArchetypePatternId == archetypeId),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AddNewTrapResponseDto(Guid.NewGuid().ToString(), "TRAP_01", archetypeId.ToString(), "Added"));
+
+        var okEx = await AiTutorWorkflowService.SubmitOverrideExemplarAsync(
+            aiClient.Object, interactionId, " Bước 1: ... ", "Đề bài", " b ", new List<string> { "B1" }, archetypeId, CancellationToken.None);
+        okEx.IsValid.Should().BeTrue();
+        okEx.Result!.Message.Should().Be("Saved");
+
+        var okTrap = await AiTutorWorkflowService.SubmitAddNewTrapAsync(
+            aiClient.Object, interactionId, " Nhầm dấu ", "Quên đổi dấu khi chuyển vế", "Kiểm tra lại dấu nhé", " b ", "TRAP_01", archetypeId, CancellationToken.None);
+        okTrap.IsValid.Should().BeTrue();
+        okTrap.Result!.TrapCode.Should().Be("TRAP_01");
+    }
 }

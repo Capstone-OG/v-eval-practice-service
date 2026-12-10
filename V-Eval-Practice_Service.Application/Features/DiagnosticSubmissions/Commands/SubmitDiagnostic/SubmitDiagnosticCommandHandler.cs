@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging;
 using V_Eval_Practice_Service.Application.Common.Interfaces;
 using V_Eval_Practice_Service.Application.Common.Interfaces.Repositories;
 using V_Eval_Practice_Service.Application.Common.Models;
+using V_Eval_Practice_Service.Application.Features.DiagnosticSubmissions;
 using V_Eval_Practice_Service.Application.Features.DiagnosticSubmissions.DTOs;
 using V_Eval_Practice_Service.Application.Features.Roadmaps.Commands.GenerateRoadmap;
 using V_Eval_Practice_Service.Domain.Constants;
@@ -234,6 +235,7 @@ public class SubmitDiagnosticCommandHandler : IRequestHandler<SubmitDiagnosticCo
 
             string? selectedOption = studentAns?.SelectedOption?.Trim().ToUpperInvariant();
             int timeSpent = Math.Max(0, studentAns?.TimeSpentSeconds ?? 0);
+            bool isRapidGuess = DiagnosticRapidGuessRules.IsRapidGuess(selectedOption, timeSpent);
             totalTimeSpent += timeSpent;
 
             bool isCorrect = !string.IsNullOrEmpty(selectedOption) &&
@@ -262,6 +264,7 @@ public class SubmitDiagnosticCommandHandler : IRequestHandler<SubmitDiagnosticCo
                 CorrectOption = key.CorrectOption ?? string.Empty,
                 IsCorrect = isCorrect,
                 TimeSpentSeconds = timeSpent,
+                IsRapidGuess = isRapidGuess,
                 SkillId = key.SkillId,
                 SkillName = key.SkillName,
                 DomainId = key.DomainId,
@@ -271,6 +274,7 @@ public class SubmitDiagnosticCommandHandler : IRequestHandler<SubmitDiagnosticCo
                 ChapterName = key.ChapterName,
                 LessonName = key.LessonName,
                 DifficultyLevel = key.DifficultyLevel,
+                ItemDiscriminationA = key.ItemDiscriminationA > 0 ? Math.Clamp(key.ItemDiscriminationA, 0.35, 2.50) : 1.20,
                 Content = key.Content,
                 Options = key.Options != null ? key.Options.ToList() : new List<string>(),
                 Explanation = key.Explanation,
@@ -284,33 +288,18 @@ public class SubmitDiagnosticCommandHandler : IRequestHandler<SubmitDiagnosticCo
             ? Math.Round((totalCorrect / (double)totalQuestions) * 100, 2)
             : 0;
 
+        int rapidGuessCount = questionResults.Count(q => q.IsRapidGuess);
+        if (rapidGuessCount > 0)
+        {
+            _logger.LogWarning(
+                "Diagnostic submission for Student {StudentId} contains {RapidGuessCount}/{TotalQuestions} rapid-guess answers (< {Threshold}s).",
+                request.StudentId, rapidGuessCount, questionResults.Count, DiagnosticRapidGuessRules.RapidGuessThresholdSeconds);
+        }
+
+        var effectiveSkillRates = DiagnosticRapidGuessRules.BuildEffectiveSkillRates(questionResults);
+
         // 5. Phân tích chẩn đoán theo Kỹ năng, Môn học & Độ khó
-        var skillBreakdowns = questionResults
-            .GroupBy(q => string.IsNullOrWhiteSpace(q.SkillId) ? "sk_default" : q.SkillId)
-            .Select(g =>
-            {
-                var first = g.First();
-                int count = g.Count();
-                int correct = g.Count(x => x.IsCorrect);
-                double pct = Math.Round((correct / (double)count) * 100, 2);
-                bool isWeak = pct < 60.0;
-                return new SkillDiagnosticDto
-                {
-                    SkillId = g.Key,
-                    SkillName = !string.IsNullOrWhiteSpace(first.SkillName) ? first.SkillName : g.Key,
-                    DomainId = first.DomainId,
-                    DomainName = first.DomainName,
-                    DomainCode = first.DomainCode,
-                    SubjectName = first.SubjectName,
-                    ChapterName = first.ChapterName,
-                    LessonName = first.LessonName,
-                    TotalQuestions = count,
-                    CorrectCount = correct,
-                    AccuracyPercentage = pct,
-                    IsWeak = isWeak
-                };
-            })
-            .ToList();
+        var skillBreakdowns = DiagnosticRapidGuessRules.BuildSkillBreakdowns(questionResults, includeEmptySkillAsDefault: true);
 
         var subjectBreakdowns = questionResults
             .GroupBy(q => !string.IsNullOrWhiteSpace(q.SubjectName) ? q.SubjectName : GetDefaultDomainName(q.DomainCode))
@@ -430,7 +419,8 @@ public class SubmitDiagnosticCommandHandler : IRequestHandler<SubmitDiagnosticCo
                     DomainId: q.DomainId,
                     DifficultyLevel: q.DifficultyLevel,
                     IsCorrect: q.IsCorrect,
-                    TimeSpentSeconds: q.TimeSpentSeconds
+                    TimeSpentSeconds: q.TimeSpentSeconds,
+                    ItemDiscriminationA: q.ItemDiscriminationA > 0 ? q.ItemDiscriminationA : 1.20
                 )).ToList(),
                 DomainNames: domainNamePayloads,
                 AllSkillIds: allCurriculumSkillDomainMap
@@ -445,7 +435,8 @@ public class SubmitDiagnosticCommandHandler : IRequestHandler<SubmitDiagnosticCo
                 submissionId);
         }
 
-        double clampedP = Math.Clamp(totalQuestions > 0 ? totalCorrect / (double)totalQuestions : 0.5, 0.04, 0.96);
+        double effectiveRatio = DiagnosticRapidGuessRules.ComputeEffectiveCorrectRatio(questionResults);
+        double clampedP = Math.Clamp(totalQuestions > 0 ? effectiveRatio : 0.5, 0.04, 0.96);
         double fallbackTheta0 = Math.Round(Math.Log(clampedP / (1.0 - clampedP)), 2);
         double theta0 = aiResult?.Theta0 ?? fallbackTheta0;
         string placementClass = aiResult?.PlacementClass
@@ -453,6 +444,10 @@ public class SubmitDiagnosticCommandHandler : IRequestHandler<SubmitDiagnosticCo
         string aiCommentary = !string.IsNullOrWhiteSpace(aiResult?.AiCommentary)
             ? aiResult!.AiCommentary
             : $"Bạn đã hoàn thành {totalCorrect}/{totalQuestions} câu ({accuracyPercentage}%). Hệ thống đã ghi nhận kết quả và xây dựng lộ trình ôn luyện phù hợp cho bạn.";
+        if (rapidGuessCount > 0 && !aiCommentary.Contains("dưới 5 giây", StringComparison.OrdinalIgnoreCase))
+        {
+            aiCommentary = $"{aiCommentary.TrimEnd()} Lưu ý: Hệ thống ghi nhận {rapidGuessCount} câu chọn đáp án dưới {DiagnosticRapidGuessRules.RapidGuessThresholdSeconds} giây và đã giảm trọng số đánh giá để bảo vệ độ chính xác của kết quả.";
+        }
 
         // 7. Lưu trữ bài thi vào PostgreSQL
         DateTime actualStartedAt = request.StartedAt.HasValue
@@ -493,12 +488,15 @@ public class SubmitDiagnosticCommandHandler : IRequestHandler<SubmitDiagnosticCo
             }
         }
 
-        // Luôn ưu tiên tỷ lệ trả lời đúng đo trực tiếp cho các kỹ năng có trong bài thi đầu vào
-        // để đồng bộ 100% giữa màn hình Kết quả chi tiết, Heatmap, Báo giá học phí & Lược bỏ Roadmap.
+        // Ưu tiên tỷ lệ trả lời hiệu quả (đã giảm trọng số câu khoanh vội < 5s) cho các kỹ năng có trong bài thi đầu vào
+        // để đồng bộ 100% giữa Kết quả chi tiết, Heatmap, Học phí & Lược bỏ Roadmap.
         foreach (var sb in skillBreakdowns)
         {
             var skGuid = ToSkillGuid(sb.SkillId);
-            priorsBySkillKey[skGuid] = Math.Round(Math.Clamp(sb.AccuracyPercentage / 100.0, 0.05, 0.98), 4);
+            double effectiveSkillRate = effectiveSkillRates.TryGetValue(sb.SkillId, out var rate)
+                ? rate
+                : sb.AccuracyPercentage / 100.0;
+            priorsBySkillKey[skGuid] = Math.Round(Math.Clamp(effectiveSkillRate, 0.05, 0.98), 4);
         }
 
         if (priorsBySkillKey.Count > 0)
@@ -696,7 +694,10 @@ public class SubmitDiagnosticCommandHandler : IRequestHandler<SubmitDiagnosticCo
         {
             skillPriorDtos = skillBreakdowns.Select(sb =>
             {
-                double pl0 = Math.Round(Math.Clamp(sb.AccuracyPercentage / 100.0, 0.05, 0.98), 4);
+                double effectiveSkillRate = effectiveSkillRates.TryGetValue(sb.SkillId, out var rate)
+                    ? rate
+                    : sb.AccuracyPercentage / 100.0;
+                double pl0 = Math.Round(Math.Clamp(effectiveSkillRate, 0.05, 0.98), 4);
                 double thetaSkill = Math.Round(Math.Log(pl0 / (1.0 - pl0)), 2);
                 string domCode = NormalizeDomainCode(sb.DomainId, sb.DomainName);
                 return new DiagnosticSkillPriorDto
@@ -730,6 +731,7 @@ public class SubmitDiagnosticCommandHandler : IRequestHandler<SubmitDiagnosticCo
             TotalQuestions = submission.TotalQuestions,
             AccuracyPercentage = accuracyPercentage,
             TotalTimeSpentSeconds = submission.TotalTimeSpentSeconds,
+            RapidGuessCount = rapidGuessCount,
             StartedAt = submission.StartedAt,
             CompletedAt = submission.CompletedAt,
             SkillBreakdowns = skillBreakdowns,

@@ -1,7 +1,8 @@
-## [10/12/2026] - Mock exam detail taxonomy for grouped history
+## [10/12/2026]
 
-- Extended mock answer detail DTO and handler with SkillId, DomainId, DomainName, DomainCode and SubjectName from existing Content answer keys. No schema migration or question-range assumptions. Missing taxonomy stays explicitly unknown in the UI.
-- 87/87 backend tests passed, including handler taxonomy assertions. NuGet vulnerability lookup emitted NU1900 because nuget.org was unreachable.
-- Local runtime: Practice API rebuilt with 0 warnings/errors, restarted on port 5261, Swagger returned HTTP 200. Refresh the mock history detail to load updated taxonomy.
+- Finish the pending develop merge while retaining incoming DAG, diagnostic, IRT/ZPD/BKT, class-group, payment and tutor changes and documentation from both branches.
+- Mock exam detail keeps original attempt question count and saved answers only; no catalog-only questions are added. Preserve SkillId, DomainId, DomainName, DomainCode and SubjectName for FE grouping into four parts.
+- Preserve recorded score, correct count and storage; HasRecordedAnswer is true for the saved answers returned.
+- Original conflicting documentation and patches are backed up under .local_logs/practice-final-merge-backup.
 
-- Fixed legacy 30-answer reviews: load all 120 exam questions, mark missing records separately, preserve saved grading. Live API verified 120 total / 30 recorded / 90 missing; FE checks passed and backend tests 88/88 passed.
+- Verification: 112/112 backend tests passed. Isolated API build passed (0 errors; one existing CS8601 warning). All merge markers resolved. Commit and switch to TNhan/fix-mock-history; no push.

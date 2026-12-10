@@ -62,12 +62,115 @@ public class ClassMicroClusterer : IClassMicroClusterer
 
         int n = students.Count;
 
-        // 1. Nếu số lượng học sinh từ 1 đến 5 (có chuyên đề mục tiêu hoặc <= 5 em): Tạo chính xác 1 nhóm
+        // 1. Tính các chỉ số đánh giá mức độ hổng kiến thức (< 50%) và năng lực tổng quát
+        // Tách riêng kỹ năng cả lớp cùng làm (>= max(2, 25% sĩ số)) và kỹ năng lẻ chỉ 1–2 em mới chạm tới (nhiễu chẩn đoán 0%)
+        int targetSlot = MicroGroupDomainHelper.GetDomainSlotIndex(targetDomainCode);
+        var skillAssessedCounts = students
+            .SelectMany(s => s.SkillScores.Keys)
+            .GroupBy(id => id)
+            .ToDictionary(g => g.Key, g => g.Count());
+        int sharedSkillThreshold = n >= 4 ? Math.Max(2, (int)Math.Ceiling(n * 0.25)) : 1;
+        bool hasClassSharedSkills = skillAssessedCounts.Values.Any(cnt => cnt >= sharedSkillThreshold);
+
+        double ResolveStudentBaseline(StudentSkillProfileItem s)
+        {
+            if (s.SkillScores.Count > 0)
+            {
+                if (hasClassSharedSkills)
+                {
+                    var sharedVals = s.SkillScores
+                        .Where(kv => skillAssessedCounts.TryGetValue(kv.Key, out var c) && c >= sharedSkillThreshold)
+                        .Select(kv => kv.Value)
+                        .ToList();
+                    if (sharedVals.Count > 0) return sharedVals.Average();
+                }
+                return s.SkillScores.Values.Average();
+            }
+            if (targetSlot >= 0) return s.DomainFeatures[targetSlot];
+            return s.DomainFeatures.Average();
+        }
+
+        double ResolveStudentMinSkill(StudentSkillProfileItem s)
+        {
+            if (hasExplicitFocus && focusSkillId.HasValue && focusSkillId.Value != Guid.Empty
+                && s.SkillScores.TryGetValue(focusSkillId.Value, out var focusScore))
+            {
+                return focusScore;
+            }
+            if (s.SkillScores.Count > 0)
+            {
+                if (hasClassSharedSkills)
+                {
+                    var sharedVals = s.SkillScores
+                        .Where(kv => skillAssessedCounts.TryGetValue(kv.Key, out var c) && c >= sharedSkillThreshold)
+                        .Select(kv => kv.Value)
+                        .ToList();
+                    if (sharedVals.Count > 0) return sharedVals.Min();
+                }
+                return s.SkillScores.Values.Min();
+            }
+            return ResolveStudentBaseline(s);
+        }
+
+        double ResolveSharedWeakDeficit(StudentSkillProfileItem s)
+        {
+            if (hasExplicitFocus && focusSkillId.HasValue && focusSkillId.Value != Guid.Empty
+                && s.SkillScores.TryGetValue(focusSkillId.Value, out var focusScore))
+            {
+                return focusScore < 0.50 ? (0.50 - focusScore) : 0.0;
+            }
+            if (s.SkillScores.Count > 0)
+            {
+                double sum = 0.0;
+                foreach (var kv in s.SkillScores)
+                {
+                    bool isShared = !hasClassSharedSkills
+                        || (skillAssessedCounts.TryGetValue(kv.Key, out var c) && c >= sharedSkillThreshold);
+                    if (isShared && kv.Value < 0.50) sum += 0.50 - kv.Value;
+                }
+                if (sum > 0.0) return sum;
+            }
+            double fallback = targetSlot >= 0 ? s.DomainFeatures[targetSlot] : ResolveStudentBaseline(s);
+            return fallback < 0.50 ? (0.50 - fallback) : 0.0;
+        }
+
+        double ResolveWeakDeficit(StudentSkillProfileItem s)
+        {
+            double shared = ResolveSharedWeakDeficit(s);
+            if (shared > 0.0) return shared;
+            if (!hasClassSharedSkills || s.SkillScores.Count == 0) return shared;
+
+            double sparseSum = 0.0;
+            foreach (var kv in s.SkillScores)
+            {
+                if (kv.Value < 0.50) sparseSum += (0.50 - kv.Value) * 0.15;
+            }
+            return sparseSum;
+        }
+
+        // Sắp xếp đa tầng tất định:
+        // - Tầng 1: Học sinh hổng kỹ năng chung của lớp (< 50%) đi đầu theo độ hổng giảm dần -> kỹ năng yếu nhất tăng dần
+        // - Tầng 2: Học sinh không hổng kỹ năng chung xếp theo tổng độ hổng -> điểm trung bình (Baseline) tăng dần
+        List<StudentSkillProfileItem> OrderStudentsByRemedialPriority(IEnumerable<StudentSkillProfileItem> source) =>
+            source
+                .OrderByDescending(s => ResolveSharedWeakDeficit(s) > 0.0)
+                .ThenByDescending(ResolveSharedWeakDeficit)
+                .ThenByDescending(s => ResolveWeakDeficit(s) > 0.0)
+                .ThenByDescending(ResolveWeakDeficit)
+                .ThenBy(s => ResolveWeakDeficit(s) > 0.0 ? ResolveStudentMinSkill(s) : ResolveStudentBaseline(s))
+                .ThenBy(ResolveStudentMinSkill)
+                .ThenBy(ResolveStudentBaseline)
+                .ThenBy(s => s.StudentId)
+                .ToList();
+
+        var orderedStudents = OrderStudentsByRemedialPriority(students);
+
+        // Nếu số lượng học sinh từ 1 đến 5: Tạo chính xác 1 nhóm (đã sắp yếu -> khá)
         if (n <= 5)
         {
             var singleGroup = CreateGroupResult(
                 groupIndex: 1,
-                memberStudents: students,
+                memberStudents: orderedStudents,
                 skillNameMap: skillNameMap,
                 targetDomainCode: targetDomainCode,
                 focusSkillId: focusSkillId,
@@ -93,131 +196,128 @@ public class ClassMicroClusterer : IClassMicroClusterer
             groupQuotas[i] = i < remainder ? baseSize + 1 : baseSize;
         }
 
-        // 4. Chuẩn hóa vector đặc trưng cho từng học sinh để tính khoảng cách
-        // Gom tất cả các SkillId phổ biến
-        var allSkillIds = students
+        // 4. Chuẩn hóa vector đặc trưng cho Balanced K-Means: ưu tiên độ hổng < 50% trên từng kỹ năng + kỹ năng yếu nhất
+        var allSkillIds = orderedStudents
             .SelectMany(s => s.SkillScores.Keys)
             .Distinct()
             .ToList();
 
-        var featureVectors = new List<double[]>();
-        foreach (var s in students)
+        double deficitScale = Math.Sqrt(Math.Max(1, allSkillIds.Count)) * 1.6;
+        var featureVectors = new List<double[]>(n);
+        foreach (var s in orderedStudents)
         {
-            var vec = new List<double>();
-            // 4 miền năng lực chuẩn
+            double baseline = ResolveStudentBaseline(s);
+            double minSkill = ResolveStudentMinSkill(s);
+            double weakDeficit = ResolveWeakDeficit(s);
+            var vec = new List<double>(3 + 4 + allSkillIds.Count * 2)
+            {
+                weakDeficit * deficitScale,
+                minSkill * 1.4,
+                baseline * 1.0
+            };
             vec.AddRange(s.DomainFeatures);
 
-            // Điểm từng kỹ năng (nếu có)
             foreach (var skId in allSkillIds)
             {
-                vec.Add(s.SkillScores.TryGetValue(skId, out var val) ? val : 0.50);
+                bool hasScore = s.SkillScores.TryGetValue(skId, out var val);
+                bool isSharedSkill = !hasClassSharedSkills
+                    || (skillAssessedCounts.TryGetValue(skId, out var cnt) && cnt >= sharedSkillThreshold);
+                double skillScale = isSharedSkill ? 1.0 : 0.25;
+                // Nếu học sinh chưa làm kỹ năng này, giữ theo baseline thực tế của chính học sinh đó
+                vec.Add((hasScore ? val : baseline) * skillScale);
+                // Thành phần hổng chuyên đề (< 50%) giúp học sinh hổng cùng chuyên đề chung gom về chung bàn
+                double perSkillDeficitWeight = hasExplicitFocus && focusSkillId == skId
+                    ? 4.0
+                    : (isSharedSkill ? 2.5 : 0.35);
+                vec.Add(hasScore && val < 0.50 ? (0.50 - val) * perSkillDeficitWeight : 0.0);
             }
             featureVectors.Add(vec.ToArray());
         }
 
         int dim = featureVectors[0].Length;
 
-        // 5. Khởi tạo m centroids phân tán (K-Means++)
-        var centroids = new List<double[]>();
-        var rand = new Random(42);
-        int firstIndex = rand.Next(n);
-        centroids.Add((double[])featureVectors[firstIndex].Clone());
-
-        for (int c = 1; c < m; c++)
+        // 5. Balanced K-Means (bảo toàn đúng quota 3–5 học sinh/bàn):
+        // Khởi tạo m cụm theo lát cắt ưu tiên bồi dưỡng, sau đó tối ưu hóa bằng hoán đổi cặp giảm SSE.
+        var groupAssignments = new List<List<int>>(m);
+        int cursor = 0;
+        for (int g = 0; g < m; g++)
         {
-            var distances = new double[n];
-            double sumDistSq = 0.0;
-
-            for (int i = 0; i < n; i++)
+            var members = new List<int>(groupQuotas[g]);
+            for (int k = 0; k < groupQuotas[g] && cursor < n; k++)
             {
-                double minDistSq = double.MaxValue;
-                for (int j = 0; j < centroids.Count; j++)
+                members.Add(cursor++);
+            }
+            groupAssignments.Add(members);
+        }
+
+        double[] ComputeCentroid(List<int> memberIndices)
+        {
+            var c = new double[dim];
+            if (memberIndices.Count == 0) return c;
+            foreach (int idx in memberIndices)
+            {
+                for (int d = 0; d < dim; d++) c[d] += featureVectors[idx][d];
+            }
+            for (int d = 0; d < dim; d++) c[d] /= memberIndices.Count;
+            return c;
+        }
+
+        var centroids = groupAssignments.Select(ComputeCentroid).ToList();
+
+        // Tối ưu hoán đổi cặp (Balanced K-Means Swaps) để học sinh cùng điểm nghẽn vào chung bàn mà không phá quota
+        for (int pass = 0; pass < 12; pass++)
+        {
+            bool swapped = false;
+            for (int a = 0; a < m; a++)
+            {
+                for (int b = a + 1; b < m; b++)
                 {
-                    double d = EuclideanDistance(featureVectors[i], centroids[j]);
-                    minDistSq = Math.Min(minDistSq, d * d);
-                }
-                distances[i] = minDistSq;
-                sumDistSq += minDistSq;
-            }
-
-            double rVal = rand.NextDouble() * (sumDistSq > 0 ? sumDistSq : 1.0);
-            double cumulative = 0.0;
-            int chosenIdx = 0;
-            for (int i = 0; i < n; i++)
-            {
-                cumulative += distances[i];
-                if (cumulative >= rVal)
-                {
-                    chosenIdx = i;
-                    break;
-                }
-            }
-            centroids.Add((double[])featureVectors[chosenIdx].Clone());
-        }
-
-        // 6. Gán học sinh vào các nhóm thỏa mãn chính xác quota kích thước (3 - 5 người)
-        // Dùng thuật toán tham lam ưu tiên cặp (học sinh, centroid) có khoảng cách ngắn nhất
-        var groupAssignments = new List<List<int>>();
-        for (int i = 0; i < m; i++)
-        {
-            groupAssignments.Add(new List<int>());
-        }
-
-        // Tạo danh sách tất cả các cặp (studentIdx, clusterIdx, distance)
-        var pairDistances = new List<(int StudentIdx, int ClusterIdx, double Dist)>();
-        for (int i = 0; i < n; i++)
-        {
-            for (int j = 0; j < m; j++)
-            {
-                pairDistances.Add((i, j, EuclideanDistance(featureVectors[i], centroids[j])));
-            }
-        }
-        pairDistances.Sort((a, b) => a.Dist.CompareTo(b.Dist));
-
-        var assignedStudents = new HashSet<int>();
-        foreach (var pair in pairDistances)
-        {
-            if (assignedStudents.Contains(pair.StudentIdx))
-                continue;
-
-            if (groupAssignments[pair.ClusterIdx].Count < groupQuotas[pair.ClusterIdx])
-            {
-                groupAssignments[pair.ClusterIdx].Add(pair.StudentIdx);
-                assignedStudents.Add(pair.StudentIdx);
-            }
-
-            if (assignedStudents.Count == n)
-                break;
-        }
-
-        // Fallback an toàn (nếu còn học sinh sót do quota)
-        for (int i = 0; i < n; i++)
-        {
-            if (!assignedStudents.Contains(i))
-            {
-                // Tìm nhóm còn chỗ trống
-                int targetGroup = -1;
-                for (int j = 0; j < m; j++)
-                {
-                    if (groupAssignments[j].Count < groupQuotas[j])
+                    for (int ia = 0; ia < groupAssignments[a].Count; ia++)
                     {
-                        targetGroup = j;
-                        break;
+                        for (int ib = 0; ib < groupAssignments[b].Count; ib++)
+                        {
+                            int sA = groupAssignments[a][ia];
+                            int sB = groupAssignments[b][ib];
+
+                            double curDistSq = SquaredDistance(featureVectors[sA], centroids[a])
+                                             + SquaredDistance(featureVectors[sB], centroids[b]);
+                            double newDistSq = SquaredDistance(featureVectors[sA], centroids[b])
+                                             + SquaredDistance(featureVectors[sB], centroids[a]);
+
+                            if (newDistSq + 1e-6 < curDistSq)
+                            {
+                                groupAssignments[a][ia] = sB;
+                                groupAssignments[b][ib] = sA;
+                                centroids[a] = ComputeCentroid(groupAssignments[a]);
+                                centroids[b] = ComputeCentroid(groupAssignments[b]);
+                                swapped = true;
+                            }
+                        }
                     }
                 }
-                if (targetGroup >= 0)
-                {
-                    groupAssignments[targetGroup].Add(i);
-                    assignedStudents.Add(i);
-                }
             }
+            if (!swapped) break;
         }
 
-        // 7. Xây dựng kết quả sư phạm cho từng nhóm vi mô
+        // Sắp xếp lại các nhóm theo thứ tự độ hổng kiến thức giảm dần -> năng lực trung bình tăng dần
+        var orderedGroups = groupAssignments
+            .Select(indices => new
+            {
+                Indices = indices,
+                AvgDeficit = indices.Average(idx => ResolveWeakDeficit(orderedStudents[idx])),
+                AvgBaseline = indices.Average(idx => ResolveStudentBaseline(orderedStudents[idx]))
+            })
+            .OrderByDescending(x => x.AvgDeficit)
+            .ThenBy(x => x.AvgBaseline)
+            .Select(x => x.Indices)
+            .ToList();
+
+        // 7. Xây dựng kết quả sư phạm cho từng nhóm vi mô (sắp thành viên yếu -> khá để giáo viên dễ theo dõi)
         var results = new List<MicroGroupResult>();
         for (int i = 0; i < m; i++)
         {
-            var memberStudents = groupAssignments[i].Select(idx => students[idx]).ToList();
+            var memberStudents = OrderStudentsByRemedialPriority(
+                orderedGroups[i].Select(idx => orderedStudents[idx]));
             var groupRes = CreateGroupResult(
                 groupIndex: i + 1,
                 memberStudents: memberStudents,
@@ -288,15 +388,48 @@ public class ClassMicroClusterer : IClassMicroClusterer
             lowestDomain = domainAverages.OrderBy(d => d.Score).First();
         }
 
-        // 2. Phân tích các kỹ năng cụ thể bị yếu (MasteryScore < 0.60)
+        // 2. Phân tích các kỹ năng yếu thực sự trong nhóm theo chuẩn Heatmap (< 50% Chưa nắm vững trước, rồi mới < 60% nếu nhóm chưa đạt 68%)
+        int targetSlot = MicroGroupDomainHelper.GetDomainSlotIndex(targetDomainCode);
+        double groupOverallAvg = memberStudents.Average(s =>
+            s.SkillScores.Count > 0
+                ? s.SkillScores.Values.Average()
+                : (targetSlot >= 0 ? s.DomainFeatures[targetSlot] : s.DomainFeatures.Average()));
+
+        int minGroupCoverage = Math.Min(2, memberStudents.Count);
         var allSkillsInGroup = memberStudents
             .SelectMany(s => s.SkillScores)
             .GroupBy(kv => kv.Key)
-            .Select(g => new { SkillId = g.Key, AvgScore = g.Average(x => x.Value) })
-            .OrderBy(x => x.AvgScore)
+            .Select(g => new
+            {
+                SkillId = g.Key,
+                AssessedCount = g.Count(),
+                StrugglingCount = g.Count(x => x.Value < 0.50),
+                IsSharedInGroup = g.Count() >= minGroupCoverage,
+                AvgScore = g.Average(x => x.Value),
+                Below50Rate = g.Count(x => x.Value < 0.50) / (double)g.Count()
+            })
+            .OrderByDescending(x => x.IsSharedInGroup)
+            .ThenByDescending(x => x.StrugglingCount)
+            .ThenBy(x => x.AvgScore)
+            .ThenByDescending(x => x.Below50Rate)
             .ToList();
 
-        var weakSkills = allSkillsInGroup.Where(x => x.AvgScore < 0.60).ToList();
+        var criticalWeakSkills = allSkillsInGroup
+            .Where(x => x.AvgScore < 0.50 || x.Below50Rate >= 0.40)
+            .ToList();
+        var sharedCriticalWeakSkills = criticalWeakSkills
+            .Where(x => x.IsSharedInGroup)
+            .ToList();
+
+        var effectiveCriticalSkills = sharedCriticalWeakSkills.Count > 0
+            ? sharedCriticalWeakSkills
+            : criticalWeakSkills;
+
+        var weakSkills = effectiveCriticalSkills.Count > 0
+            ? effectiveCriticalSkills
+            : (groupOverallAvg < 0.68
+                ? allSkillsInGroup.Where(x => x.AvgScore < 0.60).ToList()
+                : new());
         var weakSkillIds = weakSkills.Select(x => x.SkillId).ToList();
 
         string focusArea;
@@ -310,11 +443,11 @@ public class ClassMicroClusterer : IClassMicroClusterer
         }
         else if (!string.IsNullOrEmpty(targetDomainCode))
         {
-            focusArea = lowestDomain.Score < 0.70
+            focusArea = lowestDomain.Score < 0.70 && groupOverallAvg < 0.68
                 ? MicroGroupDomainHelper.GetDomainLabel(targetDomainCode)
                 : $"Nâng cao chuyên đề {MicroGroupDomainHelper.GetDomainLabel(targetDomainCode)}";
         }
-        else if (lowestDomain.Score < 0.70)
+        else if (lowestDomain.Score < 0.70 && groupOverallAvg < 0.68)
         {
             focusArea = lowestDomain.Name;
         }
@@ -337,7 +470,7 @@ public class ClassMicroClusterer : IClassMicroClusterer
         };
     }
 
-    private static double EuclideanDistance(double[] a, double[] b)
+    private static double SquaredDistance(double[] a, double[] b)
     {
         double sum = 0.0;
         for (int i = 0; i < a.Length; i++)
@@ -345,6 +478,6 @@ public class ClassMicroClusterer : IClassMicroClusterer
             double diff = a[i] - b[i];
             sum += diff * diff;
         }
-        return Math.Sqrt(sum);
+        return sum;
     }
 }

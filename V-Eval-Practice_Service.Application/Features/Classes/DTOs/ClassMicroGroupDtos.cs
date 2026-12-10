@@ -16,7 +16,20 @@ public record ClassGroupMemberDto(
     Guid StudentId,
     DateTime JoinedAt,
     string? Name = null,
-    double? Mastery = null
+    double? Mastery = null,
+    double? FocusMastery = null
+);
+
+public record GroupRemedialScheduleDto(
+    string SessionDate,
+    int SlotNo = 3,
+    string? TimeSlot = null,
+    string? StartTime = null,
+    string? EndTime = null,
+    string? Format = "OFFLINE",
+    string? Room = null,
+    string? Notes = null,
+    DateTime? ScheduledAt = null
 );
 
 public record ClassMicroGroupDto(
@@ -32,7 +45,8 @@ public record ClassMicroGroupDto(
     DateTime CreatedAt,
     int MemberCount,
     List<ClassGroupMemberDto> Members,
-    List<string>? CommonWeakSkillNames = null
+    List<string>? CommonWeakSkillNames = null,
+    GroupRemedialScheduleDto? RemedialSchedule = null
 );
 
 public record AutoPartitionMicroGroupsResponseDto(
@@ -73,4 +87,40 @@ public record StudentMicroWorksheetDto(
     string AssignedWorksheetId,
     string AssignedWorksheetTitle,
     DateTime? WorksheetAssignedAt
+);
+
+public record MoveMicroGroupMemberRequestDto(
+    Guid StudentId,
+    Guid TargetGroupId
+);
+
+public record ScheduleMicroGroupRemedialRequestDto(
+    string SessionDate,
+    int? SlotNo = 3,
+    string? TimeSlot = null,
+    string? StartTime = null,
+    string? EndTime = null,
+    string? Format = "OFFLINE",
+    string? Room = null,
+    string? Notes = null
+);
+
+public record ClassMicroRemedialSessionDto(
+    Guid GroupId,
+    Guid ClassId,
+    string ClassName,
+    string GroupName,
+    string? FocusArea,
+    string SessionDate,
+    int SlotNo,
+    string TimeSlot,
+    string StartTime,
+    string EndTime,
+    string Format,
+    string Room,
+    string? Notes,
+    DateTime? ScheduledAt,
+    int StudentCount,
+    List<ClassGroupMemberDto> Members,
+    Guid? TeacherId = null
 );
