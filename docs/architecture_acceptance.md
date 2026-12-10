@@ -1373,6 +1373,20 @@
 ## [02/12/2026] Dedicated Supabase Database Separation Acceptance (Database-per-Service)
 - **Dedicated Practice Database (`V-Eval-Practice_Service.API/appsettings.json`)**: Migrated `v_eval_practice`, `v_eval_enrollment`, and `v_eval_outcome` (32 tables, 19 indexes, 100% row-count parity) onto a dedicated Supabase PostgreSQL project using Session Pooler port `5432` with `Maximum Pool Size=15`, isolating Practice connection pools and storage from Content, Identity, and AI Engine.
 
+## [05/12/2026] - Practice Service configuration
+
+Updated API appsettings.json with the supplied PostgreSQL, Identity/Content gRPC endpoints, RAG endpoint, JWT, PayOS, logging, and allowed hosts configuration. Development configuration overrides logging only. Credentials are excluded from this report.
+
+Validation: JSON deserialization and full comparison with the supplied configuration passed. No build, restart, database access, downstream requests, JWT verification, or payment transaction was performed; runtime connectivity remains unverified.
+
+## [05/12/2026] - Requested pending payment cleanup
+
+Deleted exactly the three user-selected PENDING payment orders after locking and verifying unpaid status. A local JSON backup was saved before deletion. The transaction verified three deletions and preserved the selected SUCCESS order. No dependent PaymentTransactions existed. No application code or PayOS payment links were changed.
+
+
+## [06/12/2026] Commit checkpoint
+
+Infrastructure and billing operations: API configuration and record previously performed pending-order cleanup; JSON and dotnet build passed. No new payment/database operation.
 ## [03/12/2026] Teacher-Scoped Mock Exam Webcam Evidence & Threshold Alignment Acceptance
 - **Mock Exam `EnrolledClassId` Binding (`StartMockExamCommandHandler.cs`, `SubmitMockExamCommandHandler.cs`)**: Injected `IClassEnrollmentRepository` into `StartMockExamCommandHandler` to persist the student's enrolled `ClassId` upon creating or resuming a `MOCK_EXAM` session (with submission-time backfill in `SubmitMockExamCommandHandler`), ensuring class-filtered teacher review queues no longer return empty results.
 - **Integrity Threshold Alignment (`LogTabDepartureCommandHandler.cs`, `SubmitMockExamCommandHandler.cs`, `MockExamRepository.cs`)**: Standardized flagging criteria to `TabDepartureCount >= 3` (matching the Web Client 3-strike auto-lockout behavior) plus unverified snapshots (`!FaceDetected`) when querying flagged submissions.
@@ -1446,6 +1460,29 @@
   - Added batch `GetStudentClassContextsAsync` and extracted `AiTutorWorkflowService.GetEnrichedInteractionsAsync` to resolve `StudentName` via Identity gRPC and `ClassId`/`ClassName`/`CampusId` via PostgreSQL `ClassEnrollments` (preferring the caller teacher's assigned class when scoped to a teacher).
   - Exposed `POST /api/practice/ai-tutor/interactions/{interactionId:guid}/teacher-handle` (`403` for student/parent callers), `manager-review` (`APPROVED`/`REJECTED` validation + `HasElevatedRole` guard), and `resolve` (`HasElevatedRole` guard).
 - **Verification**: Added [`AiTutorWorkflowTests.cs`](../V-Eval-Practice_Service.Tests/Features/AiTutor/AiTutorWorkflowTests.cs); `dotnet test V-Eval-Practice_Service.Tests.csproj` passed **87/87** tests (`0` failed, `0` skipped); isolated `dotnet build V-Eval-Practice_Service.API.csproj` succeeded with **0 warnings and 0 errors**.
+
+## [08/12/2026] - Startup configuration recovery
+
+Unresolved Git conflict markers in API appsettings.json caused a JsonReaderException before dependency registration. The configuration now retains local values and includes the incoming ContentSettings section. Documentation conflict markers were removed while retaining both sides. The API build completed with zero warnings and errors using --no-restore -m:1. The HTTP launch profile started on port 5261 and the Swagger JSON endpoint returned HTTP 200. Business endpoints and downstream connectivity were not validated. The existing Git merge remains unfinished; no files were staged or committed.
+
+## [08/12/2026] - Backend merge acceptance
+
+Reconciled the pending merge while retaining documentation from both branches. API build passed with zero warnings and errors; unit tests passed (87/87). Practice retains local configuration values and incoming ContentSettings. AI Engine's changed Python routers passed AST syntax parsing. These checks do not establish end-to-end runtime or external-service connectivity.
+
+
+### [10/12/2026] - Mock exam detail taxonomy for grouped history
+
+Extended mock answer detail DTO and handler with SkillId, DomainId, DomainName, DomainCode and SubjectName from existing Content answer keys. No schema migration or question-range assumptions. Missing taxonomy stays explicitly unknown in the UI.
+
+Acceptance: 87/87 backend tests passed, including handler taxonomy assertions. NuGet vulnerability lookup emitted NU1900 because nuget.org was unreachable.
+
+Runtime validation [10/12/2026]: API build passed with 0 warnings/errors. Restarted local Practice API; Swagger on port 5261 returned HTTP 200.
+
+### [10/12/2026] - Full exam review for legacy partial submissions
+
+Read-only database inspection confirmed the 2024 exam contains 120 distinct questions, while legacy attempts store only 30 answer rows. The detail handler now combines the complete Content answer-key catalog with saved answers. Missing records carry HasRecordedAnswer=false; original saved score and correct count are preserved, with no database rewriting or invented choices. The FE shows a missing-data notice and a separate filter instead of labeling these records as unanswered.
+
+Validation: FE build and targeted lint passed; 20/20 FE tests and 88/88 backend tests passed, including a regression with 120 exam keys and 30 saved answers. API build passed with 0 warnings/errors. After restarting Practice, a real legacy attempt returned totalQuestions=120, answers=120, recordedAnswers=30, missingAnswers=90, totalCorrect=22 and totalScore=880 over HTTP.
 
 ---
 
@@ -1523,3 +1560,18 @@
 - **ZPD & BKT Metric Unification (`ZpdQuestionSelector.cs`, `GetNextQuestionQueryHandler.cs`, `SubmitAnswerCommandHandler.cs`)**:
   - Replaced hardcoded `1.20` and `bloomLevel >= 3 ? 1.35 : 1.20` placeholders with real Content `ItemDiscriminationA` (`[0.35, 2.50]` clamped), and removed the normal-ogive `1.7` multiplier from `ZpdQuestionSelector.CalculateIrt2PlProbability` so Flow 3 ZPD probabilities (`` `1 / (1 + e^(-a * (theta - b)))` ``) use the same Baker Logistic metric as `diagnostic_engine.py` and the 4 Director anchor tiers (`0.65 / 1.20 / 1.55 / 1.85`).
 - **Verification**: Added discrimination slope/selection assertions in [`ZpdQuestionSelectorTests.cs`](../V-Eval-Practice_Service.Tests/Adaptive/ZpdQuestionSelectorTests.cs) and payload forwarding assertion in [`DiagnosticRapidGuessTests.cs`](../V-Eval-Practice_Service.Tests/Features/DiagnosticSubmissions/DiagnosticRapidGuessTests.cs); `dotnet test --no-restore --nologo` passed **108/108** tests (`0` failed, `0` skipped) and isolated `V-Eval-Practice_Service.API` build succeeded with **0 Error(s)**.
+
+
+
+### [10/12/2026] - Preserve recorded mock-attempt question counts
+
+Supersedes complete-exam expansion from d5139c1: mock detail now enumerates only deduplicated saved answers and returns submission.TotalQuestions unchanged. Content keys enrich those answers with question content, explanations and taxonomy only. No extra question IDs are merged from the catalog. Taxonomy fields remain available for FE four-part grouping; HasRecordedAnswer is true for returned saved answers. Scores and storage are unchanged.
+
+Validation: 112/112 backend tests passed, including attempts of 30, 116, 119 and 120 questions against a 120-question catalog. API build passed with 0 warnings/errors. Existing document merge conflicts remain untouched; no staging, commit or merge completion.
+
+
+### [10/12/2026] - Finish develop merge with recorded-attempt mock review
+
+Reconciled pending origin/develop merge fcf30f1, retaining incoming implementation and both sides of the documentation. The final mock-detail handler returns only deduplicated saved attempt answers and submission.TotalQuestions; catalog data enriches existing answers with content, explanations and SkillId/DomainId/DomainName/DomainCode/SubjectName. No catalog-only questions are added and no score/storage migration occurs. Existing HasRecordedAnswer response compatibility is retained, true for all returned saved answers.
+
+Validation: backend tests passed 112/112, including 30/116/119/120-question attempts. Isolated API build succeeded with 0 errors and one pre-existing CS8601 warning in GetPrescriptionSessionQueryHandler.cs. No conflict markers remain in service source or docs. Original files and patches are backed up in .local_logs/practice-final-merge-backup.
