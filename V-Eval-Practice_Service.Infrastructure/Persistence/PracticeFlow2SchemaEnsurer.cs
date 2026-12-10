@@ -30,6 +30,37 @@ public static class PracticeFlow2SchemaEnsurer
                 ALTER TABLE v_eval_practice."ClassGroups"
                     ADD COLUMN IF NOT EXISTS "remedial_schedule_json" text;
 
+                ALTER TABLE v_eval_practice."RoadmapNodes"
+                    ADD COLUMN IF NOT EXISTS "source_type" varchar(30) NOT NULL DEFAULT 'DIAGNOSTIC',
+                    ADD COLUMN IF NOT EXISTS "is_prescription_boost" boolean NOT NULL DEFAULT false,
+                    ADD COLUMN IF NOT EXISTS "reopened_count" integer NOT NULL DEFAULT 0,
+                    ADD COLUMN IF NOT EXISTS "last_reopened_at" timestamptz;
+
+                ALTER TABLE v_eval_practice."StageProgress"
+                    ADD COLUMN IF NOT EXISTS "attempt_no" integer NOT NULL DEFAULT 1;
+
+                CREATE TABLE IF NOT EXISTS v_eval_practice."ScorePrescriptions" (
+                    "prescription_item_id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+                    "prediction_id" uuid NOT NULL,
+                    "student_id" uuid NOT NULL,
+                    "skill_id" uuid NOT NULL,
+                    "roadmap_node_id" uuid,
+                    "estimated_hours" numeric(4,1) NOT NULL DEFAULT 1.0,
+                    "expected_score_gain" numeric(5,2) NOT NULL DEFAULT 0.00,
+                    "priority_rank" integer NOT NULL DEFAULT 1,
+                    "status" varchar(30) NOT NULL DEFAULT 'RECOMMENDED',
+                    "added_to_roadmap_at" timestamptz,
+                    "resolved_at" timestamptz,
+                    "created_at" timestamptz NOT NULL DEFAULT now(),
+                    CONSTRAINT "fk_scoreprescriptions_prediction_id"
+                        FOREIGN KEY ("prediction_id") REFERENCES v_eval_practice."ScorePredictions"("prediction_id") ON DELETE CASCADE,
+                    CONSTRAINT "fk_scoreprescriptions_roadmap_node_id"
+                        FOREIGN KEY ("roadmap_node_id") REFERENCES v_eval_practice."RoadmapNodes"("node_id") ON DELETE SET NULL
+                );
+
+                CREATE UNIQUE INDEX IF NOT EXISTS "uq_scoreprescriptions_prediction_skill"
+                    ON v_eval_practice."ScorePrescriptions"("prediction_id", "skill_id");
+
                 ALTER TABLE v_eval_practice."SystemAlerts"
                     ADD COLUMN IF NOT EXISTS "escalated_at" timestamptz,
                     ADD COLUMN IF NOT EXISTS "escalated_by" uuid,

@@ -186,6 +186,25 @@
 | 132 | **Đồng Bộ Tiêu Đề Nhóm Vi Mô Cũ, Bỏ Padding `0.10` & Chuẩn Hóa Heatmap Theo Dữ Liệu Thực [29/11/2026]** | `MicroGroupDomainHelper.cs`, `ClassHeatmapAggregatorService.cs`, `GetClassHeatmapQueryHandler.cs`, `ClassHeatmapRepository.cs` | 🟢 Hoàn thành | 100% | Ưu tiên `SubjectName` khi ánh xạ miền, dựng lại `GroupName`/`FocusArea` cho nhóm cũ bị lệch môn, bỏ nhồi `0.10` khi tính trung bình Heatmap và bổ sung `LearningProfiles`; `35/35` unit tests Passed |
 | 133 | **Bỏ Fallback 10 Câu Giả, Khử Trùng Lặp Chi Tiết & Truyền `Passage` Cho Thi Thử V-ACT [29/11/2026]** | `StartMockExamCommandHandler.cs`, `StartMockExamDtos.cs`, `GetMockExamDetailQueryHandler.cs`, `GetMockExamDetailDtos.cs` | 🟢 Hoàn thành | 100% | Gọi `GetMilestoneQuizReadOnlyAsync`, bỏ fallback 10 câu giả, tự đồng bộ phiên cũ lưu nhầm 10 câu, khử trùng lặp `SubmissionAnswers` (`DeduplicateAnswers`) và trả `PassageTitle`/`PassageContent`; `50/50` tests pass |
 | 134 | **Đồng Bộ Điểm Ước Tính & Mục Tiêu Thực Từ DB Trên Tổng Quan Học Sinh & Lộ Trình [01/12/2026]** | `GetStudentDashboardQueryHandler.cs`, `GetStudentDashboardQueryHandlerTests.cs`, `GetMyRoadmapQueryHandler.cs`, `GetMyRoadmapQueryHandlerTests.cs` | 🟢 Hoàn thành | 100% | Ưu tiên `profile.TargetScore` trên cả Tổng quan (`GetStudentDashboard`) lẫn Lộ trình (`GetMyRoadmap` — không giữ mục tiêu đóng băng `850` lúc sinh roadmap), ưu tiên `ScorePredictions` mới hơn bài nộp và bài `COMPLETED` có `ScaleSubmissionScore > 0`, fallback BKT/`Theta0`, bỏ hardcode `600`; `55/55` tests pass |
+
+## [05/12/2026] - Cấu hình Practice Service
+
+Practice API sử dụng PostgreSQL cho dữ liệu, gRPC Identity tại localhost:5156, Content tại localhost:5250 và RAG tại localhost:8000. JwtSettings xác định xác thực; PayOS cung cấp cấu hình thanh toán.
+
+| Hạng mục | Trạng thái | Kết quả |
+| --- | --- | --- |
+| Đồng bộ appsettings.json theo cấu hình cung cấp | Hoàn thành | JSON và giá trị cấu hình đạt; chưa kiểm tra kết nối runtime |
+
+- [05/12/2026] Theo yêu cầu, xóa đúng 3 Payments PENDING trong ảnh: 6093342811789787, 5074147863012050, 3513008827818394. Sao lưu local trước khi xóa, khóa và kiểm tra trạng thái trong transaction. Xác nhận không còn 3 đơn; đơn SUCCESS 3566951326187 được giữ nguyên; không có PaymentTransactions bị cascade.
+
+
+## [06/12/2026] Commit checkpoint
+
+Infrastructure and billing operations: API configuration and record previously performed pending-order cleanup; JSON and dotnet build passed. No new payment/database operation.
+
+| Item | Status |
+| --- | --- |
+| Service checkpoint | Reviewed for separate service commit |
 | 135 | **Phân Quyền Giáo Viên Xem Ảnh Webcam Thi Thử, Gắn `EnrolledClassId` & Đồng Bộ Ngưỡng `>= 3` [03/12/2026]** | `MockExamsController.cs`, `ApiControllerBase.cs`, `MockExamAccessGuard.cs`, `StartMockExamCommandHandler.cs`, `SubmitMockExamCommandHandler.cs`, `LogTabDepartureCommandHandler.cs`, `MockExamRepository.cs`, `GetTeacherMockSubmissionsQuery.cs`, `GetMockExamSnapshotsQuery.cs` | 🟢 Hoàn thành | 100% | Gắn `EnrolledClassId` theo `ClassEnrollments` lúc start/submit `MOCK_EXAM`, đồng bộ ngưỡng cắm cờ `TabDepartureCount >= 3`, thêm API `teacher-submissions` & `{submissionId}/snapshots`, chặn xem/duyệt chéo lớp (`403 Forbidden`); `63/63` tests pass |
 | 136 | **Luồng 2: Học Phí Cá Nhân Hóa PayOS (Miễn `>= 85%`, Bù `50%` Đơn Giá, Cổng `30%`, Quote Snapshot), Lược Bỏ Roadmap, Xếp Lớp K-Means & Đề Xuất Nâng Nhóm `> 80%` [04/12/2026]** | `TuitionQuoteCalculator.cs`, `TuitionQuoteService.cs`, `PaymentDtos.cs`, `SubmitDiagnosticCommandHandler.cs`, `PracticeFlow2SchemaEnsurer.cs`, `PaymentsController.cs`, `CreatePaymentLinkCommandHandler.cs`, `ProcessPayOsWebhookCommandHandler.cs`, `GenerateRoadmapCommandHandler.cs`, `ClassPromotionService.cs`, `ClassesController.cs`, `TuitionQuoteAndFlow2Tests.cs` | 🟢 Hoàn thành | 100% | API `quote` / `quotes` tính `` `UnitPrice*(S_remain-Exempt_M85) + 50%*UnitPrice*Makeup_W70` `` (`MakeupUnitPrice`, giữ tỷ lệ đúng trực tiếp ở `SubmitDiagnostic` & đối chiếu `ExamSubmissions` không hardcode cho ô `"DIAGNOSTIC"` trong `TuitionQuoteService`, lọc/sort `PATTERN`, quy đổi tỷ lệ khi `< TotalSessions`, gợi ý khóa mở tiến độ thấp nhất), chặn khóa `> 30%` & seed khóa Tháng 7 `80%`, khóa Quote Snapshot vào PayOS, webhook đối soát `Amount` + xếp lớp K-Means + lược bỏ node `>= 85%`, đề xuất nâng nhóm `> 80%`; `73/73` tests pass, API build `0` lỗi |
 | 137 | **Đồng Bộ Chỉ Số Chính Xác Thật Trên `DiagnosticSkillPriorDto`, Việt Hóa Fallback AI, Hạ Giá Chữa Đề `10k/buổi` (`20%` Video Record) & API Phiếu Bài Tập Nhóm Vi Mô Cho Học Sinh [05/12/2026]** | `DiagnosticSubmissionDtos.cs`, `SubmitDiagnosticCommandHandler.cs`, `GetDiagnosticSubmissionById.cs`, `AiDiagnosticClient.cs`, `TuitionQuoteCalculator.cs`, `PracticeFlow2SchemaEnsurer.cs`, `ScheduleService.cs`, `AssignGroupWorksheetCommandHandler.cs`, `GetStudentMicroWorksheetsQueryHandler.cs`, `ClassesController.cs`, `MicroGroupDomainScopingTests.cs` | 🟢 Hoàn thành | 100% | Trả thêm `AccuracyPercentage`, `TotalQuestions`, `CorrectCount`, `SubjectName` thật từ bài làm vào `SkillPriors` (`0%`/`100%`), Việt hóa tên lớp fallback, hạ đơn giá buổi chữa đề chuẩn xuống `10.000 ₫` (`400.000 ₫` / `40` buổi trên Postgres + DDL) & tỷ lệ video record buổi đã qua xuống `20%` (`2.000 ₫/video`); hỗ trợ Bloom range khi giao phiếu nhóm, fix `ContentSettings:ServiceUrl` cổng `5249`, trả `AssignedWorksheetId` trên TKB & thêm `GET /api/practice/classes/student/{studentId}/micro-worksheets`; `75/75` tests pass, API build `0` lỗi |
@@ -199,3 +218,72 @@
 | 145 | **RBAC & Privacy Enforcement Cho Luồng Gia Sư AI (`GetInteractions`, `override-exemplar`, `add-trap`) (`LOG-03`) [07/12/2026]** | `IAiTutorClient.cs`, `AiTutorClient.cs`, `AiTutorWorkflowService.cs`, `AiTutorController.cs`, `AiTutorWorkflowTests.cs` | 🟢 Hoàn thành | 100% | Chặn `Student`/`Parent` (`403`) ở `/interactions`, ép `reportedOnly=true` + lọc đúng lớp cho `Teacher`, thêm 2 proxy `override-exemplar` & `add-trap` kiểm tra `HasElevatedRole`; `dotnet test` **97/97 Passed**, isolated API build **0 Error(s)** |
 | 146 | **Ràng Buộc Phạt Khoanh Vội `< 5s` Đồng Bộ Tại BE Chẩn Đoán Đầu Vào [08/12/2026]** | `DiagnosticRapidGuessRules.cs`, `DiagnosticSubmissionDtos.cs`, `SubmitDiagnosticCommandHandler.cs`, `GetDiagnosticSubmissionById.cs`, `GetDiagnosticSubmissionsByStudent.cs`, `DiagnosticRapidGuessTests.cs` | 🟢 Hoàn thành | 100% | Gắn cờ `IsRapidGuess` (`SelectedOption` khác rỗng & `< 5s`), trả `RapidGuessCount`, giảm trọng số đúng `< 5s` xuống `0.25` cho `LearningProfiles`, `ClassSkillHeatmaps`, `IsWeak` & `fallbackTheta0` + thêm cảnh báo `AiCommentary`; `dotnet test` **105/105 Passed**, API build **0 Error(s)** |
 | 147 | **Truyền & Áp Dụng `item_discrimination_a` Thật Vào Diagnostic IRT, ZPD & BKT [09/12/2026]** | `content.proto`, `IContentGrpcClient.cs`, `ContentGrpcClient.cs`, `IAiDiagnosticClient.cs`, `SubmitDiagnosticCommandHandler.cs`, `GetNextQuestionQueryHandler.cs`, `SubmitAnswerCommandHandler.cs`, `ZpdQuestionSelector.cs` | 🟢 Hoàn thành | 100% | Truyền `ItemDiscriminationA` từ Content gRPC -> AI Diagnostic MAP & ZPD (`CalculateIrt2PlProbability` chuẩn Baker Logistic `` `1 / (1 + e^(-a(theta - b)))` ``); `dotnet test` **108/108 Passed**, API build **0 Error(s)** |
+
+
+## [08/12/2026] - Startup configuration acceptance
+
+Configuration is loaded before dependency registration. Local HTTP profile listens on port 5261; Content HTTP integration uses `ContentSettings.ServiceUrl`.
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| Configuration merge markers | Fixed | JSON loads; local settings retained and incoming ContentSettings included |
+| API build | Passed | 0 warnings, 0 errors with --no-restore -m:1 |
+| Startup and Swagger | Passed | HTTP 200 from localhost:5261/swagger/v1/swagger.json |
+| Repository merge | Pending | Existing unmerged Git index preserved; no staging or commit |
+| Business API integration | Not verified | Startup check only |
+
+## [08/12/2026] - Backend merge verification
+
+The existing service architecture and both branches' implementation changes are retained.
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| Conflict reconciliation | Complete | Documentation preserved from both branches; configuration remains valid |
+| API build | Passed | 0 warnings, 0 errors |
+| Unit tests | Passed | 87/87 |
+| External integration | Not verified | Build and unit tests only |
+
+
+### [10/12/2026] - Mock exam detail taxonomy for grouped history
+
+Architecture: Extended mock answer detail DTO and handler with SkillId, DomainId, DomainName, DomainCode and SubjectName from existing Content answer keys. No schema migration or question-range assumptions. Missing taxonomy stays explicitly unknown in the UI.
+
+| Item | Status | Progress | Validation |
+| --- | --- | --- | --- |
+| Mock exam detail taxonomy for grouped history | Complete | 100% | 87/87 backend tests passed, including handler taxonomy assertions. NuGet vulnerability lookup emitted NU1900 because nuget.org was unreachable. |
+
+Runtime validation [10/12/2026]: API build passed with 0 warnings/errors. Restarted local Practice API; Swagger on port 5261 returned HTTP 200.
+
+### [10/12/2026] - Full exam review for legacy partial submissions
+
+Read-only database inspection confirmed the 2024 exam contains 120 distinct questions, while legacy attempts store only 30 answer rows. The detail handler now combines the complete Content answer-key catalog with saved answers. Missing records carry HasRecordedAnswer=false; original saved score and correct count are preserved, with no database rewriting or invented choices. The FE shows a missing-data notice and a separate filter instead of labeling these records as unanswered.
+
+Validation: FE build and targeted lint passed; 20/20 FE tests and 88/88 backend tests passed, including a regression with 120 exam keys and 30 saved answers. API build passed with 0 warnings/errors. After restarting Practice, a real legacy attempt returned totalQuestions=120, answers=120, recordedAnswers=30, missingAnswers=90, totalCorrect=22 and totalScore=880 over HTTP.
+
+| Full exam review for legacy partial submissions | Complete | 100% | Live API: 120 questions, 30 recorded, 90 missing; original score preserved |
+
+
+
+### [10/12/2026] - Preserve recorded mock-attempt question counts
+
+Supersedes complete-exam expansion from d5139c1: mock detail now enumerates only deduplicated saved answers and returns submission.TotalQuestions unchanged. Content keys enrich those answers with question content, explanations and taxonomy only. No extra question IDs are merged from the catalog. Taxonomy fields remain available for FE four-part grouping; HasRecordedAnswer is true for returned saved answers. Scores and storage are unchanged.
+
+Validation: 112/112 backend tests passed, including attempts of 30, 116, 119 and 120 questions against a 120-question catalog. API build passed with 0 warnings/errors. Existing document merge conflicts remain untouched; no staging, commit or merge completion.
+
+| Preserve mock attempt question counts | Complete | 100% | 112 tests passed; API build passed; taxonomy retained |
+
+
+### [10/12/2026] - Finish develop merge with recorded-attempt mock review
+
+Reconciled pending origin/develop merge fcf30f1, retaining incoming implementation and both sides of the documentation. The final mock-detail handler returns only deduplicated saved attempt answers and submission.TotalQuestions; catalog data enriches existing answers with content, explanations and SkillId/DomainId/DomainName/DomainCode/SubjectName. No catalog-only questions are added and no score/storage migration occurs. Existing HasRecordedAnswer response compatibility is retained, true for all returned saved answers.
+
+Validation: backend tests passed 112/112, including 30/116/119/120-question attempts. Isolated API build succeeded with 0 errors and one pre-existing CS8601 warning in GetPrescriptionSessionQueryHandler.cs. No conflict markers remain in service source or docs. Original files and patches are backed up in .local_logs/practice-final-merge-backup.
+
+| Finish develop merge and preserve mock attempt size | Complete | 100% | 112/112 tests; isolated API build passed, one existing warning |
+
+
+### [10/12/2026] - Chuyển Toa Bù Điểm 0/1 Knapsack Thành Chặng Học P-L-A-R (`ScorePrescriptions`, `StartPrescriptionStage`)
+
+Triển khai luồng khép kín từ Toa bù điểm `0/1 Knapsack` sang chặng học `P-L-A-R` trên Lộ trình cá nhân hóa: bổ sung thực thể `ScorePrescription`, `IScorePrescriptionRepository`, `ScorePrescriptionRepository`, mở rộng `RoadmapNode` (`SourceType`, `IsPrescriptionBoost`, `ReopenedCount`, `LastReopenedAt`) và `StageProgress` (`AttemptNo`), thêm DDL idempotent vào `PracticeFlow2SchemaEnsurer.cs`, thêm endpoint `POST /api/practice/predictions/prescriptions/start-stage`, đồng bộ `GetMyRoadmap`, `GetMyRoadmapDag`, `RecalculatePrediction`, `GetMyForecast` và khép vòng lặp `RESOLVED` + tính lại dự báo trong `ReflectCompleteCommandHandler`.
+
+| Chuyển Toa bù điểm 0/1 Knapsack thành chặng học P-L-A-R | 🟢 Hoàn thành | 100% | `dotnet test` 115/115 Passed; API build 0 Warning(s), 0 Error(s) |

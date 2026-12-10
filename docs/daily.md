@@ -1,3 +1,8 @@
+## [10/12/2026] - Mock exam detail taxonomy for grouped history
+
+- Extended mock answer detail DTO and handler with SkillId, DomainId, DomainName, DomainCode and SubjectName from existing Content answer keys. No schema migration or question-range assumptions. Missing taxonomy stays explicitly unknown in the UI.
+- Validation: 87/87 backend tests passed, including handler taxonomy assertions. NuGet vulnerability lookup emitted NU1900 because nuget.org was unreachable.
+
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - PRACTICE SERVICE
 
 ## [09/12/2026] - Mở Rộng Lân Cận ±1 Trên DAG (`Tiên quyết → Lỗ hổng → Kế tiếp`) & Endpoint Đồ Thị DAG 2 Tầng (`GET /api/practice/roadmaps/my-roadmap/dag`)
@@ -105,7 +110,6 @@
 - **Enrichment Danh Tính / Lớp / Cơ Sở & API Giáo Viên / Manager ([`AiTutorWorkflowService.cs`](../V-Eval-Practice_Service.Application/Features/AiTutor/AiTutorWorkflowService.cs), [`IClassEnrollmentRepository.cs`](../V-Eval-Practice_Service.Application/Common/Interfaces/Repositories/IClassEnrollmentRepository.cs), [`ClassEnrollmentRepository.cs`](../V-Eval-Practice_Service.Infrastructure/Persistence/Repositories/ClassEnrollmentRepository.cs), [`AiTutorController.cs`](../V-Eval-Practice_Service.API/Controllers/AiTutorController.cs))**:
   - Truy vấn batch tên học sinh qua Identity gRPC và lớp/cơ sở qua `GetStudentClassContextsAsync`; mở 3 endpoint `/interactions/{interactionId:guid}/teacher-handle` (`403` cho học sinh/phụ huynh), `/manager-review` và `/resolve` (`403` nếu không có `HasElevatedRole`).
 - **Kiểm Thử**: Bổ sung [`AiTutorWorkflowTests.cs`](../V-Eval-Practice_Service.Tests/Features/AiTutor/AiTutorWorkflowTests.cs); `dotnet test` đạt **87/87 Passed** (`0` Failed, `0` Skipped); `dotnet build V-Eval-Practice_Service.API.csproj` đạt **0 Warning(s), 0 Error(s)**.
->>>>>>> origin/develop
 
 ---
 
@@ -1829,3 +1833,82 @@
 - Added searchable/filterable student outcome breakdown table, interactive course drill-down, and Student Outcome Detail Modal in `PostExamOutcomeReportPanel.jsx`.
 - Verified 31/31 xUnit tests and 121/121 frontend unit tests with 0 build warnings/errors.
 
+
+## [05/12/2026] - Cập nhật cấu hình Practice Service
+
+- Đồng bộ appsettings.json theo cấu hình được cung cấp: Logging, AllowedHosts, PostgreSQL, gRPC Identity/Content, RAG AI, JWT và PayOS.
+- Parse JSON và đối chiếu toàn bộ cấu hình đạt. Development chỉ ghi đè Logging. Chưa build, restart hoặc gọi database/gRPC/AI/PayOS thực tế.
+
+- [05/12/2026] Theo yêu cầu, xóa đúng 3 Payments PENDING trong ảnh: 6093342811789787, 5074147863012050, 3513008827818394. Sao lưu local trước khi xóa, khóa và kiểm tra trạng thái trong transaction. Xác nhận không còn 3 đơn; đơn SUCCESS 3566951326187 được giữ nguyên; không có PaymentTransactions bị cascade.
+
+
+## [06/12/2026] Commit checkpoint
+
+Infrastructure and billing operations: API configuration and record previously performed pending-order cleanup; JSON and dotnet build passed. No new payment/database operation.
+
+## [08/12/2026] - Khôi phục khởi động Practice Service
+
+- Nguyên nhân: merge chưa hoàn tất để lại conflict markers trong `appsettings.json`, gây `InvalidDataException` / `JsonReaderException` tại `WebApplication.CreateBuilder`.
+- Giữ cấu hình local, bổ sung `ContentSettings.ServiceUrl` từ nhánh incoming; không thay đổi giá trị bí mật.
+- Build API với `--no-restore -m:1`: 0 warnings, 0 errors. Khởi động profile `http`; Swagger JSON tại cổng 5261 trả HTTP 200.
+- Gỡ markers tài liệu process/architecture, giữ nội dung hai phía. Git index vẫn còn unmerged; chưa stage, commit hoặc hoàn tất merge.
+- Kiểm tra này xác nhận khởi động và Swagger; chưa xác nhận toàn bộ API nghiệp vụ hoặc dịch vụ phụ thuộc.
+
+## [08/12/2026] - Hoàn tất xử lý merge backend
+
+- Xử lý conflict tài liệu, giữ nội dung hai nhánh; UPDATE.md chỉ giữ ngày hiện tại.
+- Giữ cấu hình local trong appsettings.json và bổ sung ContentSettings từ nhánh incoming.
+- API build: 0 warnings, 0 errors; unit tests: 87/87 passed.
+- Không xác nhận toàn bộ tích hợp runtime hoặc dịch vụ bên ngoài.
+
+Runtime validation [10/12/2026]: API build passed with 0 warnings/errors. Restarted local Practice API; Swagger on port 5261 returned HTTP 200.
+
+### [10/12/2026] - Full exam review for legacy partial submissions
+
+Read-only database inspection confirmed the 2024 exam contains 120 distinct questions, while legacy attempts store only 30 answer rows. The detail handler now combines the complete Content answer-key catalog with saved answers. Missing records carry HasRecordedAnswer=false; original saved score and correct count are preserved, with no database rewriting or invented choices. The FE shows a missing-data notice and a separate filter instead of labeling these records as unanswered.
+
+Validation: FE build and targeted lint passed; 20/20 FE tests and 88/88 backend tests passed, including a regression with 120 exam keys and 30 saved answers. API build passed with 0 warnings/errors. After restarting Practice, a real legacy attempt returned totalQuestions=120, answers=120, recordedAnswers=30, missingAnswers=90, totalCorrect=22 and totalScore=880 over HTTP.
+
+
+### [10/12/2026] - Preserve recorded mock-attempt question counts
+
+Supersedes complete-exam expansion from d5139c1: mock detail now enumerates only deduplicated saved answers and returns submission.TotalQuestions unchanged. Content keys enrich those answers with question content, explanations and taxonomy only. No extra question IDs are merged from the catalog. Taxonomy fields remain available for FE four-part grouping; HasRecordedAnswer is true for returned saved answers. Scores and storage are unchanged.
+
+Validation: 112/112 backend tests passed, including attempts of 30, 116, 119 and 120 questions against a 120-question catalog. API build passed with 0 warnings/errors. Existing document merge conflicts remain untouched; no staging, commit or merge completion.
+
+
+### Merge progress records retained from both UPDATE versions
+
+## [10/12/2026] - Mock exam detail taxonomy for grouped history
+
+- Extended mock answer detail DTO and handler with SkillId, DomainId, DomainName, DomainCode and SubjectName from existing Content answer keys. No schema migration or question-range assumptions. Missing taxonomy stays explicitly unknown in the UI.
+- 87/87 backend tests passed, including handler taxonomy assertions. NuGet vulnerability lookup emitted NU1900 because nuget.org was unreachable.
+- Local runtime: Practice API rebuilt with 0 warnings/errors, restarted on port 5261, Swagger returned HTTP 200. Refresh the mock history detail to load updated taxonomy.
+
+- Fixed legacy 30-answer reviews: load all 120 exam questions, mark missing records separately, preserve saved grading. Live API verified 120 total / 30 recorded / 90 missing; FE checks passed and backend tests 88/88 passed.
+
+# CẬP NHẬT TIẾN ĐỘ - V-EVAL PRACTICE SERVICE
+
+## [09/12/2026] - Mở Rộng Lân Cận ±1 Trên DAG (`Tiên quyết → Lỗ hổng → Kế tiếp`), Endpoint DAG 2 Tầng & Đồng Bộ `origin/develop`
+
+- **Mở rộng lân cận ±1 khi sinh lộ trình ([`GenerateRoadmapCommandHandler.cs`](./V-Eval-Practice_Service.Application/Features/Roadmaps/Commands/GenerateRoadmap/GenerateRoadmapCommandHandler.cs))**:
+  - Với mỗi kỹ năng hổng từ bài thi đầu vào 30 câu theo từng miền kiến thức, tự động lọc & kéo kèm **1 kỹ năng liền kề trước (Tiên quyết)** và **1 kỹ năng liền kề sau (Kế tiếp)** chưa đạt vững (`< 85%`), bảo vệ bằng **DFS Reachability Guard** chặn tuyệt đối mọi chu trình độ dài `2..N`, sắp xếp Topological Sort đúng thứ tự `Tiên quyết → Lỗ hổng → Kế tiếp`, rồi nối liền sang phần lộ trình chuẩn (`UNASSESSED`).
+- **Đồ thị DAG 2 tầng & Overlay nhánh ưu tiên ([`GetMyRoadmapDagQuery.cs`](./V-Eval-Practice_Service.Application/Features/Roadmaps/Queries/GetMyRoadmapDag/GetMyRoadmapDagQuery.cs), [`GetMyRoadmapDagQueryHandler.cs`](./V-Eval-Practice_Service.Application/Features/Roadmaps/Queries/GetMyRoadmapDag/GetMyRoadmapDagQueryHandler.cs), [`RoadmapsController.cs`](./V-Eval-Practice_Service.API/Controllers/RoadmapsController.cs))**:
+  - Mở endpoint `GET /api/practice/roadmaps/my-roadmap/dag` nạp toàn bộ khung kỹ năng & cạnh `SkillPrerequisites` từ DB2 (có `IMemoryCache`), xác minh vô chu trình bằng `TarjanCycleDetector`, chia nhánh Chương song song theo `(SubjectName, GradeLevel)`, mặc định miền `MATH`, chỉ gắn `PriorityRole` (`CORE` / `PREREQ` / `NEXT`) cho kỹ năng `< 85%` chưa hoàn thành và chặn vòng bằng `CanReach(tgt, src)`.
+- **Đồng bộ `origin/develop` (`8b3fb51`)**: giữ nguyên toàn bộ truyền `item_discrimination_a` IRT/ZPD/BKT và bộ kiểm thử.
+- **Kiểm thử**: `dotnet build` (.NET 9) sạch **0 Warning(s), 0 Error(s)**.
+
+
+
+- [10/12/2026] Supersedes mock-detail full-exam expansion: return only saved attempt answers and original totalQuestions, retaining taxonomy for four-part FE grouping. No catalog-only questions added. 112/112 tests passed; API build clean. Existing merge state preserved; not committed.
+
+
+### [10/12/2026] - Finish develop merge with recorded-attempt mock review
+
+Reconciled pending origin/develop merge fcf30f1, retaining incoming implementation and both sides of the documentation. The final mock-detail handler returns only deduplicated saved attempt answers and submission.TotalQuestions; catalog data enriches existing answers with content, explanations and SkillId/DomainId/DomainName/DomainCode/SubjectName. No catalog-only questions are added and no score/storage migration occurs. Existing HasRecordedAnswer response compatibility is retained, true for all returned saved answers.
+
+Validation: backend tests passed 112/112, including 30/116/119/120-question attempts. Isolated API build succeeded with 0 errors and one pre-existing CS8601 warning in GetPrescriptionSessionQueryHandler.cs. No conflict markers remain in service source or docs. Original files and patches are backed up in .local_logs/practice-final-merge-backup.
+
+## [10/12/2026 - Bổ sung] Chuyển Toa Bù Điểm `0/1 Knapsack` Thành Chặng Học `P-L-A-R`
+- Thêm entity `ScorePrescription`, mở rộng `RoadmapNode` (`SourceType`, `IsPrescriptionBoost`, `ReopenedCount`, `LastReopenedAt`) & `StageProgress` (`AttemptNo`), và triển khai endpoint `POST /api/practice/predictions/prescriptions/start-stage`.
+- Đáp ứng đủ 6 quy tắc nghiệp vụ: không tạo chặng trùng, giữ nguyên duyệt lộ trình, mở kèm kiến thức nền tiên quyết (`< 85%`), mở lại chặng tái phát bằng `AttemptNo + 1`, và tự động đánh dấu `RESOLVED` + tính lại dự báo điểm khi hoàn thành pha `Reflect`.

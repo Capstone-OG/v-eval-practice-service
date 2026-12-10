@@ -222,12 +222,13 @@ public class GetMyRoadmapDagQueryHandler : IRequestHandler<GetMyRoadmapDagQuery,
             .GroupBy(x => $"{x.DomainKey}::{x.SubjectName}", StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
 
-        // Chỉ những kỹ năng CHƯA hoàn thành / còn yếu (< 85%) trong lộ trình mới là "Ưu tiên" (CORE)
-        // và mới cần kéo mở rộng ±1 (1 Nền tảng trước + 1 Kế tiếp sau); kỹ năng đã thành thạo/COMPLETED không gắn nhãn Ưu tiên!
+        // Chỉ những kỹ năng CHƯA hoàn thành / còn yếu (< 85%) trong lộ trình (hoặc được gắn Toa bù điểm) mới là "Ưu tiên" (CORE)
+        // và được kéo mở rộng ±1 (1 Nền tảng trước + 1 Kế tiếp sau); đưa node Toa bù điểm lên đầu để không bao giờ bị cắt!
         var corePrioritySkills = enrichedAll
-            .Where(x => x.InRoadmap && !x.IsPruned && x.Status != "COMPLETED" && x.MasteryPlt < 0.85)
-            .OrderBy(x => x.RoadmapNode!.StepOrder)
-            .Take(35)
+            .Where(x => x.InRoadmap && !x.IsPruned && x.Status != "COMPLETED" && (x.MasteryPlt < 0.85 || (x.RoadmapNode?.IsPrescriptionBoost ?? false)))
+            .OrderByDescending(x => x.RoadmapNode?.IsPrescriptionBoost ?? false)
+            .ThenBy(x => x.RoadmapNode!.StepOrder)
+            .Take(40)
             .ToList();
 
         foreach (var core in corePrioritySkills)
@@ -363,6 +364,9 @@ public class GetMyRoadmapDagQueryHandler : IRequestHandler<GetMyRoadmapDagQuery,
             int prog = ch.Items.Count(x => x.Status == "IN_PROGRESS");
             int inRm = ch.Items.Count(x => x.InRoadmap);
             int priorityCnt = ch.Items.Count(x => priorityRoleBySkill.ContainsKey(x.Skill.SkillId));
+            int prescriptionCnt = ch.Items.Count(x =>
+                (x.RoadmapNode?.IsPrescriptionBoost ?? false)
+                || string.Equals(x.RoadmapNode?.SourceType, "PRESCRIPTION", StringComparison.OrdinalIgnoreCase));
             int avgM = total > 0 ? (int)Math.Round(ch.Items.Average(x => x.MasteryPlt) * 100.0) : 0;
             int lessonCount = ch.Items
                 .Select(x => string.IsNullOrWhiteSpace(x.LessonName) ? x.ChapterName : x.LessonName.Trim())
@@ -417,8 +421,9 @@ public class GetMyRoadmapDagQueryHandler : IRequestHandler<GetMyRoadmapDagQuery,
                 InRoadmapSkills: inRm,
                 PrioritySkills: priorityCnt,
                 AvgMasteryPct: avgM,
-                Status: chStatus,
-                PrerequisiteChapterKeys: prereqChapters.ToList()
+                Status: prescriptionCnt > 0 && chStatus == "LOCKED" ? "IN_PROGRESS" : chStatus,
+                PrerequisiteChapterKeys: prereqChapters.ToList(),
+                PrescriptionSkills: prescriptionCnt
             ));
         }
 
@@ -670,7 +675,10 @@ public class GetMyRoadmapDagQueryHandler : IRequestHandler<GetMyRoadmapDagQuery,
                 PrerequisiteSkillIds: pIds,
                 PrerequisiteSkillNames: prereqNames,
                 DependentSkillIds: cIds,
-                UnlockReason: reason
+                UnlockReason: reason,
+                IsPrescriptionBoost: item.RoadmapNode?.IsPrescriptionBoost ?? false,
+                SourceType: item.RoadmapNode?.SourceType ?? "DIAGNOSTIC",
+                ReopenedCount: item.RoadmapNode?.ReopenedCount ?? 0
             ));
         }
 

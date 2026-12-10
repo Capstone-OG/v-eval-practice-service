@@ -42,7 +42,8 @@ public record DagChapterNodeDto(
     int PrioritySkills,
     int AvgMasteryPct,
     string Status, // COMPLETED | IN_PROGRESS | LOCKED | AVAILABLE
-    IReadOnlyList<string> PrerequisiteChapterKeys
+    IReadOnlyList<string> PrerequisiteChapterKeys,
+    int PrescriptionSkills = 0
 );
 
 public record DagSkillNodeDto(
@@ -68,7 +69,10 @@ public record DagSkillNodeDto(
     IReadOnlyList<Guid> PrerequisiteSkillIds,
     IReadOnlyList<string> PrerequisiteSkillNames,
     IReadOnlyList<Guid> DependentSkillIds,
-    string UnlockReason
+    string UnlockReason,
+    bool IsPrescriptionBoost = false,
+    string SourceType = "DIAGNOSTIC",
+    int ReopenedCount = 0
 );
 
 public record DagEdgeDto(

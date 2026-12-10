@@ -72,6 +72,7 @@ public class GetMockExamDetailQueryHandler : IRequestHandler<GetMockExamDetailQu
 
         var deduplicatedAnswers = DeduplicateAnswers(submission.Answers);
 
+        // Review only questions recorded in this attempt; catalog keys enrich their content and taxonomy.
         var answerDtos = deduplicatedAnswers
             .Select((a, idx) =>
             {
@@ -89,7 +90,13 @@ public class GetMockExamDetailQueryHandler : IRequestHandler<GetMockExamDetailQu
                     Explanation: keyInfo?.Explanation,
                     SkillName: keyInfo?.SkillName,
                     PassageTitle: keyInfo?.PassageTitle,
-                    PassageContent: keyInfo?.PassageContent
+                    PassageContent: keyInfo?.PassageContent,
+                    SkillId: keyInfo?.SkillId,
+                    DomainId: keyInfo?.DomainId,
+                    DomainName: keyInfo?.DomainName,
+                    DomainCode: keyInfo?.DomainCode,
+                    SubjectName: keyInfo?.SubjectName,
+                    HasRecordedAnswer: true
                 );
             })
             .OrderBy(a => a.QuestionOrder)

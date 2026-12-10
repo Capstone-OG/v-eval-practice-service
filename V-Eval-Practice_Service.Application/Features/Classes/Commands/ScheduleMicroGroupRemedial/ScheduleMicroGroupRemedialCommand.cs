@@ -10,4 +10,3 @@ public record ScheduleMicroGroupRemedialCommand(
     Guid GroupId,
     ScheduleMicroGroupRemedialRequestDto Request
 ) : IRequest<Result<GroupRemedialScheduleDto>>;
-
