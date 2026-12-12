@@ -147,18 +147,21 @@ public class GetMyRoadmapDagQueryHandler : IRequestHandler<GetMyRoadmapDagQuery,
 
             bool inRoadmap = rn != null;
             bool isPruned = rn?.IsPruned ?? false;
+            bool passedReflect = sp != null && (
+                string.Equals(sp.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(sp.CurrentStep, "COMPLETED", StringComparison.OrdinalIgnoreCase));
             string status;
 
-            if (rn != null && (rn.Status == "COMPLETED" || rn.IsPruned))
-            {
-                status = "COMPLETED";
-            }
-            else if (mastery >= 0.85)
+            // Chuẩn ĐÃ ĐẠT (COMPLETED): chỉ khi đạt ngưỡng >= 85% HOẶC đã hoàn thành pha Tổng kết (Reflect)
+            // (không đánh dấu ĐÃ ĐẠT cho các node bị prune sớm ở mức 70%–84% khi chưa qua Reflect)
+            if (mastery >= 0.85 || passedReflect)
             {
                 status = "COMPLETED";
             }
             else if (rn != null && (
                 rn.NodeId == activeRoadmapNodeId ||
+                rn.IsPruned ||
+                string.Equals(rn.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(rn.Status, "IN_PROGRESS", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(rn.Status, "UNLOCKED", StringComparison.OrdinalIgnoreCase) ||
                 IsActivePlarStep(sp?.CurrentStep)))
@@ -191,11 +194,34 @@ public class GetMyRoadmapDagQueryHandler : IRequestHandler<GetMyRoadmapDagQuery,
             ));
         }
 
-        // 4b. Mở rộng lân cận ±1 (1 Tiên quyết TRƯỚC + Node lõi + 1 Kế tiếp SAU) theo từng miền kiến thức
-        // cho các node lộ trình cá nhân — giúp nhánh ưu tiên cá nhân hóa đủ chiều sâu (+2 mỗi node hổng) và rõ mạch tiên quyết
+        // 4a. Chuẩn hóa trạng thái KHÓA tuần tự chuẩn DAG (>= 85%):
+        // Nếu 1 nút chưa COMPLETED có bất kỳ tiên quyết trực tiếp nào cùng miền chưa đạt >= 85% (và chưa COMPLETED) -> ép trạng thái LOCKED
+        var enrichedById = enrichedAll.ToDictionary(x => x.Skill.SkillId);
+        for (int i = 0; i < enrichedAll.Count; i++)
+        {
+            var cur = enrichedAll[i];
+            if (cur.Status == "COMPLETED" || cur.Skill.PrerequisiteIds == null || cur.Skill.PrerequisiteIds.Count == 0)
+                continue;
+
+            bool hasUnmasteredPrereq = cur.Skill.PrerequisiteIds.Any(pid =>
+                pid != cur.Skill.SkillId &&
+                enrichedById.TryGetValue(pid, out var p) &&
+                p.DomainKey == cur.DomainKey &&
+                p.Status != "COMPLETED" &&
+                p.MasteryPlt < 0.85);
+
+            if (hasUnmasteredPrereq && cur.Status != "LOCKED")
+            {
+                var lockedItem = cur with { Status = "LOCKED" };
+                enrichedAll[i] = lockedItem;
+                enrichedById[cur.Skill.SkillId] = lockedItem;
+            }
+        }
+
+        // 4b. Mở rộng lân cận ±1: Ưu tiên cạnh tiên quyết thật (PrerequisiteIds / reverseExplicitAdj);
+        // nếu kỹ năng chưa có cạnh trong SkillPrerequisites (DB hiện mới có 9 cạnh/974 kỹ năng), chỉ fallback trong CÙNG CHƯƠNG SGK (ChapterKey) theo thứ tự bài học (không nối bừa chéo chương/môn).
         var priorityRoleBySkill = new Dictionary<Guid, string>();
         var expandedNeighborEdges = new List<(Guid SrcId, Guid TgtId)>();
-        var enrichedById = enrichedAll.ToDictionary(x => x.Skill.SkillId);
         var reverseExplicitAdj = new Dictionary<Guid, List<Guid>>();
         foreach (var item in enrichedAll)
         {
@@ -211,19 +237,17 @@ public class GetMyRoadmapDagQueryHandler : IRequestHandler<GetMyRoadmapDagQuery,
             }
         }
 
-        // Nhóm kỹ năng theo từng nhánh (Domain + Subject + Grade) theo đúng thứ tự SGK để tìm liền kề khi chưa có cạnh explicit
-        var canonicalTracks = enrichedAll
-            .OrderBy(x => x.SubjectName, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(x => x.GradeLevel == 0 ? 99 : x.GradeLevel)
-            .ThenBy(x => ExtractChapterNumber(x.ChapterName))
-            .ThenBy(x => x.ChapterName, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(x => x.LessonName, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(x => x.Skill.Name, StringComparer.OrdinalIgnoreCase)
-            .GroupBy(x => $"{x.DomainKey}::{x.SubjectName}", StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+        var chapterSkillTracks = enrichedAll
+            .GroupBy(x => x.ChapterKey)
+            .ToDictionary(
+                g => g.Key,
+                g => g
+                    .OrderBy(x => ExtractChapterNumber(x.LessonName))
+                    .ThenBy(x => x.LessonName, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(x => x.Skill.Name, StringComparer.OrdinalIgnoreCase)
+                    .ToList());
 
         // Chỉ những kỹ năng CHƯA hoàn thành / còn yếu (< 85%) trong lộ trình (hoặc được gắn Toa bù điểm) mới là "Ưu tiên" (CORE)
-        // và được kéo mở rộng ±1 (1 Nền tảng trước + 1 Kế tiếp sau); đưa node Toa bù điểm lên đầu để không bao giờ bị cắt!
         var corePrioritySkills = enrichedAll
             .Where(x => x.InRoadmap && !x.IsPruned && x.Status != "COMPLETED" && (x.MasteryPlt < 0.85 || (x.RoadmapNode?.IsPrescriptionBoost ?? false)))
             .OrderByDescending(x => x.RoadmapNode?.IsPrescriptionBoost ?? false)
@@ -234,12 +258,10 @@ public class GetMyRoadmapDagQueryHandler : IRequestHandler<GetMyRoadmapDagQuery,
         foreach (var core in corePrioritySkills)
         {
             priorityRoleBySkill[core.Skill.SkillId] = "CORE";
+            bool isPrescriptionCore = (core.RoadmapNode?.IsPrescriptionBoost ?? false)
+                || string.Equals(core.RoadmapNode?.SourceType, "PRESCRIPTION", StringComparison.OrdinalIgnoreCase);
 
-            string tKey = $"{core.DomainKey}::{core.SubjectName}";
-            canonicalTracks.TryGetValue(tKey, out var track);
-            int idx = track != null ? track.FindIndex(x => x.Skill.SkillId == core.Skill.SkillId) : -1;
-
-            // 1 node liền kề TRƯỚC (Tiên quyết cùng miền, chưa đạt vững >= 85%)
+            // 1 node nền tảng TRƯỚC: ưu tiên cạnh thật; CHỈ riêng chặng Toa bù điểm mới fallback ±1 trong cùng Chương SGK
             Guid? preId = core.Skill.PrerequisiteIds?
                 .FirstOrDefault(pid =>
                     enrichedById.TryGetValue(pid, out var p) &&
@@ -247,12 +269,17 @@ public class GetMyRoadmapDagQueryHandler : IRequestHandler<GetMyRoadmapDagQuery,
                     p.Skill.SkillId != core.Skill.SkillId &&
                     p.Status != "COMPLETED" &&
                     p.MasteryPlt < 0.85);
-            if ((!preId.HasValue || preId.Value == Guid.Empty) && track != null && idx > 0)
+            if (isPrescriptionCore && (!preId.HasValue || preId.Value == Guid.Empty) && chapterSkillTracks.TryGetValue(core.ChapterKey, out var chTrackPre))
             {
-                var cand = track[idx - 1];
-                if (cand.Status != "COMPLETED" && cand.MasteryPlt < 0.85)
+                int idx = chTrackPre.FindIndex(x => x.Skill.SkillId == core.Skill.SkillId);
+                for (int j = idx - 1; j >= 0; j--)
                 {
-                    preId = cand.Skill.SkillId;
+                    var cand = chTrackPre[j];
+                    if (cand.Status != "COMPLETED" && cand.MasteryPlt < 0.85)
+                    {
+                        preId = cand.Skill.SkillId;
+                        break;
+                    }
                 }
             }
             if (preId.HasValue && preId.Value != Guid.Empty && preId.Value != core.Skill.SkillId)
@@ -264,7 +291,7 @@ public class GetMyRoadmapDagQueryHandler : IRequestHandler<GetMyRoadmapDagQuery,
                 expandedNeighborEdges.Add((preId.Value, core.Skill.SkillId));
             }
 
-            // 1 node liền kề SAU (Kế tiếp cùng miền, chưa đạt vững >= 85%)
+            // 1 node kế tiếp SAU: ưu tiên cạnh thật; CHỈ riêng chặng Toa bù điểm mới fallback ±1 trong cùng Chương SGK
             Guid? nextId = reverseExplicitAdj.TryGetValue(core.Skill.SkillId, out var kids)
                 ? kids.FirstOrDefault(nid =>
                     enrichedById.TryGetValue(nid, out var n) &&
@@ -273,12 +300,17 @@ public class GetMyRoadmapDagQueryHandler : IRequestHandler<GetMyRoadmapDagQuery,
                     n.Status != "COMPLETED" &&
                     n.MasteryPlt < 0.85)
                 : Guid.Empty;
-            if ((!nextId.HasValue || nextId.Value == Guid.Empty) && track != null && idx >= 0 && idx < track.Count - 1)
+            if (isPrescriptionCore && (!nextId.HasValue || nextId.Value == Guid.Empty) && chapterSkillTracks.TryGetValue(core.ChapterKey, out var chTrackNext))
             {
-                var cand = track[idx + 1];
-                if (cand.Status != "COMPLETED" && cand.MasteryPlt < 0.85)
+                int idx = chTrackNext.FindIndex(x => x.Skill.SkillId == core.Skill.SkillId);
+                for (int j = idx + 1; j < chTrackNext.Count; j++)
                 {
-                    nextId = cand.Skill.SkillId;
+                    var cand = chTrackNext[j];
+                    if (cand.Status != "COMPLETED" && cand.MasteryPlt < 0.85)
+                    {
+                        nextId = cand.Skill.SkillId;
+                        break;
+                    }
                 }
             }
             if (nextId.HasValue && nextId.Value != Guid.Empty && nextId.Value != core.Skill.SkillId)
@@ -288,6 +320,40 @@ public class GetMyRoadmapDagQueryHandler : IRequestHandler<GetMyRoadmapDagQuery,
                     priorityRoleBySkill[nextId.Value] = "NEXT";
                 }
                 expandedNeighborEdges.Add((core.Skill.SkillId, nextId.Value));
+            }
+        }
+
+        // 4c. Mở bước nâng cao kế tiếp cho các node ĐÃ HOÀN THÀNH (COMPLETED) trong lộ trình:
+        // Chỉ nối theo cạnh thật đi ra (reverseExplicitAdj) khi mọi tiên quyết đã đạt >= 85% / COMPLETED
+        var completedInRoadmap = enrichedAll
+            .Where(x => x.InRoadmap && x.Status == "COMPLETED")
+            .ToList();
+
+        foreach (var comp in completedInRoadmap)
+        {
+            if (!reverseExplicitAdj.TryGetValue(comp.Skill.SkillId, out var outgoingIds))
+                continue;
+
+            Guid nextUnlockedFromCompleted = outgoingIds.FirstOrDefault(nid =>
+            {
+                if (!enrichedById.TryGetValue(nid, out var child)) return false;
+                if (child.DomainKey != comp.DomainKey || child.Status == "COMPLETED" || child.MasteryPlt >= 0.85) return false;
+                bool allPrereqsMet = (child.Skill.PrerequisiteIds == null || child.Skill.PrerequisiteIds.Count == 0) ||
+                    child.Skill.PrerequisiteIds.All(pid =>
+                        !enrichedById.TryGetValue(pid, out var p) ||
+                        p.DomainKey != child.DomainKey ||
+                        p.Status == "COMPLETED" ||
+                        p.MasteryPlt >= 0.85);
+                return allPrereqsMet;
+            });
+
+            if (nextUnlockedFromCompleted != Guid.Empty)
+            {
+                if (!priorityRoleBySkill.ContainsKey(nextUnlockedFromCompleted))
+                {
+                    priorityRoleBySkill[nextUnlockedFromCompleted] = "NEXT";
+                }
+                expandedNeighborEdges.Add((comp.Skill.SkillId, nextUnlockedFromCompleted));
             }
         }
 
@@ -600,14 +666,14 @@ public class GetMyRoadmapDagQueryHandler : IRequestHandler<GetMyRoadmapDagQuery,
             var pIds = parents[sid];
             var cIds = children[sid];
 
-            // Áp dụng quy tắc Kahn in-degree = 0 trên Skill DAG:
-            // Trong chương đã mở khóa: mọi node cơ bản không có tiên quyết (pIds.Count == 0)
-            // HOẶC mọi node có toàn bộ node tiên quyết đều COMPLETED -> tự động MỞ KHÓA (IN_PROGRESS)!
-            bool allParentsDone = pIds.Count == 0 || pIds.All(pid => byId.TryGetValue(pid, out var p) && p.Status == "COMPLETED");
+            // Áp dụng quy tắc Kahn in-degree = 0 & khóa tuần tự chuẩn DAG (>= 85%):
+            // Trong chương đã mở khóa: chỉ MỞ KHÓA (IN_PROGRESS) khi KHÔNG có tiên quyết bên trái (pIds.Count == 0)
+            // HOẶC toàn bộ nút tiên quyết bên trái đều đã COMPLETED / >= 85%; ngược lại bắt buộc LOCKED!
+            bool allParentsDone = pIds.Count == 0 || pIds.All(pid => byId.TryGetValue(pid, out var p) && (p.Status == "COMPLETED" || p.MasteryPlt >= 0.85));
             string effectiveStatus = item.Status;
             if (effectiveStatus != "COMPLETED")
             {
-                if (isChapterUnlocked && (effectiveStatus == "IN_PROGRESS" || allParentsDone))
+                if (isChapterUnlocked && allParentsDone)
                 {
                     effectiveStatus = "IN_PROGRESS";
                 }
