@@ -57,9 +57,12 @@ public class ClassHeatmapAggregatorService : IClassHeatmapAggregatorService
         }
 
         var heatmaps = await _heatmapRepo.GetHeatmapsByClassIdAsync(classId, null, ct);
-        if (!heatmaps.Any())
+        var enrolledStudentIds = enrollments.Select(e => e.StudentId).ToHashSet();
+        var profileList = await _learningProfileRepository.GetByStudentIdsAsync(enrolledStudentIds.ToList(), ct);
+
+        if (!heatmaps.Any() && !profileList.Any())
         {
-            _logger.LogInformation("[Aggregator] Lớp {ClassId} chưa có dữ liệu điểm nhiệt P(Lt).", classId);
+            _logger.LogInformation("[Aggregator] Lớp {ClassId} chưa có dữ liệu điểm nhiệt P(Lt) hay LearningProfile.", classId);
             return;
         }
 
@@ -71,25 +74,32 @@ public class ClassHeatmapAggregatorService : IClassHeatmapAggregatorService
                ?? MicroGroupDomainHelper.NormalizeDomainCode(classEntity.Name))
             : null;
 
-        var enrolledStudentIds = enrollments.Select(e => e.StudentId).ToHashSet();
-        var profileList = await _learningProfileRepository.GetByStudentIdsAsync(enrolledStudentIds.ToList(), ct);
         var profileByStudentSkill = profileList
+            .Where(p => enrolledStudentIds.Contains(p.StudentId))
             .GroupBy(p => (p.StudentId, p.SkillId))
-            .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.LastUpdated).First().MasteryScore);
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.LastUpdated).First());
 
-        var skillGroups = heatmaps
+        var heatmapsBySkill = heatmaps
             .Where(h => enrolledStudentIds.Contains(h.StudentId))
             .GroupBy(h => h.SkillId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        // Hợp nhất toàn bộ SkillId từ cả ClassSkillHeatmaps lẫn LearningProfiles của học sinh trong lớp
+        var candidateSkillIds = heatmapsBySkill.Keys
+            .Union(profileByStudentSkill.Keys.Select(k => k.SkillId))
+            .Distinct()
             .ToList();
 
         var summaries = new List<ClassHeatmapSummary>();
 
-        foreach (var group in skillGroups)
+        foreach (var skillId in candidateSkillIds)
         {
-            var first = group.First();
-            string resolvedDomain = skillDomainMap.TryGetValue(group.Key, out var mappedDomain)
+            heatmapsBySkill.TryGetValue(skillId, out var cellGroup);
+            var firstCell = cellGroup?.FirstOrDefault();
+
+            string resolvedDomain = skillDomainMap.TryGetValue(skillId, out var mappedDomain)
                 ? mappedDomain
-                : (MicroGroupDomainHelper.NormalizeDomainCode(first.DomainCode) ?? first.DomainCode);
+                : (MicroGroupDomainHelper.NormalizeDomainCode(firstCell?.DomainCode) ?? firstCell?.DomainCode ?? string.Empty);
 
             if (!string.IsNullOrEmpty(classDomainCode)
                 && !string.Equals(resolvedDomain, classDomainCode, StringComparison.OrdinalIgnoreCase))
@@ -97,23 +107,26 @@ public class ClassHeatmapAggregatorService : IClassHeatmapAggregatorService
                 continue;
             }
 
-            string resolvedSkillName = skillNameMap.TryGetValue(group.Key, out var mappedName) && !string.IsNullOrWhiteSpace(mappedName)
+            string resolvedSkillName = skillNameMap.TryGetValue(skillId, out var mappedName) && !string.IsNullOrWhiteSpace(mappedName)
                 ? mappedName
-                : first.SkillName;
+                : (firstCell?.SkillName ?? "Chuyên đề");
 
             var scoreByStudent = new Dictionary<Guid, double>();
-            foreach (var cell in group)
+            if (cellGroup != null)
             {
-                scoreByStudent[cell.StudentId] = cell.PltValue;
+                foreach (var cell in cellGroup)
+                {
+                    scoreByStudent[cell.StudentId] = Math.Clamp(cell.PltValue, 0.0, 1.0);
+                }
             }
 
             // Bổ sung điểm P(L0)/P(Lt) thực tế từ LearningProfiles cho các học sinh trong lớp chưa có dòng ClassSkillHeatmap
             foreach (var stId in enrolledStudentIds)
             {
                 if (!scoreByStudent.ContainsKey(stId)
-                    && profileByStudentSkill.TryGetValue((stId, group.Key), out var profMastery))
+                    && profileByStudentSkill.TryGetValue((stId, skillId), out var prof))
                 {
-                    scoreByStudent[stId] = profMastery;
+                    scoreByStudent[stId] = Math.Clamp(prof.MasteryScore, 0.0, 1.0);
                 }
             }
 
@@ -158,7 +171,7 @@ public class ClassHeatmapAggregatorService : IClassHeatmapAggregatorService
             summaries.Add(new ClassHeatmapSummary
             {
                 ClassId = classId,
-                SkillId = group.Key,
+                SkillId = skillId,
                 SkillName = resolvedSkillName,
                 DomainCode = resolvedDomain,
                 AveragePlt = avgPlt,

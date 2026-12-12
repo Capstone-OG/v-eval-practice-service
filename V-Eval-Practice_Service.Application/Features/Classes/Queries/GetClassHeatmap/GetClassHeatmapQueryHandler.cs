@@ -70,7 +70,7 @@ public class GetClassHeatmapQueryHandler : IRequestHandler<GetClassHeatmapQuery,
             skillDomainMap
         );
 
-        string cacheKey = $"heatmap:v3:{request.ClassId}:{effectiveDomainCode ?? "all"}";
+        string cacheKey = $"heatmap:v4:{request.ClassId}:{effectiveDomainCode ?? "all"}";
 
         // 2. Kiểm tra bộ đệm Cache (< 300ms) khi không có bộ lọc động minMastery
         if (!request.MinMastery.HasValue)
@@ -131,36 +131,67 @@ public class GetClassHeatmapQueryHandler : IRequestHandler<GetClassHeatmapQuery,
 
         var studentIds = enrollments.Select(e => e.StudentId).Distinct().ToList();
         var enrolledSet = studentIds.ToHashSet();
-        var activeSummarySkillIds = summaries.Select(s => s.SkillId).ToHashSet();
+        var summaryBySkill = summaries.ToDictionary(s => s.SkillId, s => s);
 
-        // Đồng bộ bổ sung điểm thật từ LearningProfiles nếu học sinh đã đánh giá mà chưa có dòng ClassSkillHeatmap
-        if (studentIds.Count > 0 && activeSummarySkillIds.Count > 0)
+        // Đồng bộ bổ sung đầy đủ điểm thật từ LearningProfiles (kể cả chuyên đề chưa có dòng ClassHeatmapSummary)
+        if (studentIds.Count > 0)
         {
             var profiles = await _learningProfileRepository.GetByStudentIdsAsync(studentIds, ct);
             var existingPairs = cells.Select(c => (c.StudentId, c.SkillId)).ToHashSet();
 
             foreach (var prof in profiles)
             {
-                if (!enrolledSet.Contains(prof.StudentId) || !activeSummarySkillIds.Contains(prof.SkillId))
-                    continue;
-                if (existingPairs.Contains((prof.StudentId, prof.SkillId)))
+                if (!enrolledSet.Contains(prof.StudentId))
                     continue;
 
-                string domCode = ResolveCanonicalDomain(prof.SkillId, effectiveDomainCode);
-                string skName = skillNameMap.TryGetValue(prof.SkillId, out var mappedName) ? mappedName : "Chuyên đề";
-                cells.Add(new Domain.Entities.ClassSkillHeatmap
+                string domCode = ResolveCanonicalDomain(prof.SkillId, null);
+                if (!string.IsNullOrWhiteSpace(effectiveDomainCode)
+                    && !string.Equals(domCode, effectiveDomainCode, StringComparison.OrdinalIgnoreCase))
                 {
-                    ClassId = request.ClassId,
-                    StudentId = prof.StudentId,
-                    SkillId = prof.SkillId,
-                    SkillName = skName,
-                    DomainCode = domCode,
-                    PltValue = Math.Clamp(prof.MasteryScore, 0.0, 1.0),
-                    MasteryLevel = prof.MasteryScore < 0.30 ? "CRITICAL" : prof.MasteryScore < 0.50 ? "WEAK" : prof.MasteryScore < 0.70 ? "DEVELOPING" : "MASTERED",
-                    LastAssessmentType = "LEARNING_PROFILE",
-                    UpdatedAt = prof.LastUpdated
-                });
-                existingPairs.Add((prof.StudentId, prof.SkillId));
+                    continue;
+                }
+
+                string skName = skillNameMap.TryGetValue(prof.SkillId, out var mappedName) && !string.IsNullOrWhiteSpace(mappedName)
+                    ? mappedName
+                    : (summaryBySkill.TryGetValue(prof.SkillId, out var existingSum) ? existingSum.SkillName : "Chuyên đề");
+
+                if (!existingPairs.Contains((prof.StudentId, prof.SkillId)))
+                {
+                    cells.Add(new Domain.Entities.ClassSkillHeatmap
+                    {
+                        ClassId = request.ClassId,
+                        StudentId = prof.StudentId,
+                        SkillId = prof.SkillId,
+                        SkillName = skName,
+                        DomainCode = domCode,
+                        PltValue = Math.Clamp(prof.MasteryScore, 0.0, 1.0),
+                        MasteryLevel = prof.MasteryScore < 0.30 ? "CRITICAL" : prof.MasteryScore < 0.50 ? "WEAK" : prof.MasteryScore < 0.70 ? "DEVELOPING" : "MASTERED",
+                        LastAssessmentType = "LEARNING_PROFILE",
+                        UpdatedAt = prof.LastUpdated
+                    });
+                    existingPairs.Add((prof.StudentId, prof.SkillId));
+                }
+
+                if (!summaryBySkill.ContainsKey(prof.SkillId))
+                {
+                    var dynamicSummary = new Domain.Entities.ClassHeatmapSummary
+                    {
+                        ClassId = request.ClassId,
+                        SkillId = prof.SkillId,
+                        SkillName = skName,
+                        DomainCode = domCode,
+                        AveragePlt = Math.Clamp(prof.MasteryScore, 0.0, 1.0),
+                        StrugglingCount = prof.MasteryScore < 0.50 ? 1 : 0,
+                        TotalStudents = 1,
+                        StrugglingRate = prof.MasteryScore < 0.50 ? 1.0 : 0.0,
+                        StdDevPlt = 0.0,
+                        AlertStatus = prof.MasteryScore < 0.70 ? "WARNING_AMBER" : "SAFE_GREEN",
+                        IsBimodal = false,
+                        CalculatedAt = prof.LastUpdated
+                    };
+                    summaries.Add(dynamicSummary);
+                    summaryBySkill[prof.SkillId] = dynamicSummary;
+                }
             }
         }
 
@@ -252,8 +283,9 @@ public class GetClassHeatmapQueryHandler : IRequestHandler<GetClassHeatmapQuery,
         }
 
         var columns = evaluatedColumns
-            .OrderByDescending(x => x.Column.AlertStatus == "CRITICAL_RED")
-            .ThenByDescending(x => x.HasSufficientSample)
+            .OrderByDescending(x => x.HasSufficientSample)
+            .ThenByDescending(x => x.Column.AlertStatus == "CRITICAL_RED")
+            .ThenByDescending(x => x.Column.IsBimodal)
             .ThenByDescending(x => x.Column.AlertStatus == "WARNING_AMBER")
             .ThenByDescending(x => x.StrugglingCount)
             .ThenBy(x => x.Column.ClassAveragePlt)
