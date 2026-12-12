@@ -202,4 +202,119 @@ public class StartPrescriptionStageTests
         Assert.Equal(2, addedProgress!.AttemptNo);
         Assert.Equal("PREVIEW", addedProgress.CurrentStep);
     }
+
+    [Fact]
+    public async Task Handle_WhenUnmasteredPrerequisiteAndSuccessorExist_ShouldUnlockOnlyPrereqAndLockTargetAndSuccessor()
+    {
+        var studentId = Guid.NewGuid();
+        var prereqSkillId = Guid.NewGuid();
+        var targetSkillId = Guid.NewGuid();
+        var succSkillId = Guid.NewGuid();
+        var roadmapId = Guid.NewGuid();
+
+        var roadmap = new LearningRoadmap
+        {
+            RoadmapId = roadmapId,
+            StudentId = studentId,
+            Status = "ACTIVE",
+            IsTeacherApproved = true,
+            Nodes = new List<RoadmapNode>()
+        };
+
+        var roadmapRepo = new Mock<ILearningRoadmapRepository>();
+        roadmapRepo.Setup(r => r.GetActiveByStudentIdAsync(studentId, It.IsAny<CancellationToken>())).ReturnsAsync(roadmap);
+
+        var stageRepo = new Mock<IStageProgressRepository>();
+        var profileRepo = new Mock<ILearningProfileRepository>();
+        profileRepo.Setup(r => r.GetByStudentIdAsync(studentId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<LearningProfile>
+            {
+                new LearningProfile { StudentId = studentId, SkillId = prereqSkillId, MasteryScore = 0.40 },
+                new LearningProfile { StudentId = studentId, SkillId = targetSkillId, MasteryScore = 0.30 }
+            });
+
+        var predRepo = new Mock<IScorePredictionRepository>();
+        var prescRepo = new Mock<IScorePrescriptionRepository>();
+        var contentGrpc = new Mock<IContentGrpcClient>();
+        contentGrpc.Setup(c => c.GetSkillsTreeAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<SkillTreeNodeDto>
+            {
+                new SkillTreeNodeDto(prereqSkillId, "Nền tảng A", 0.3, new List<Guid>(), DomainCode: "DOM_MATH", SubjectName: "Toán", ChapterName: "Chương 1", LessonName: "Bài 1"),
+                new SkillTreeNodeDto(targetSkillId, "Toa bù điểm B", 0.5, new List<Guid> { prereqSkillId }, DomainCode: "DOM_MATH", SubjectName: "Toán", ChapterName: "Chương 1", LessonName: "Bài 2"),
+                new SkillTreeNodeDto(succSkillId, "Kế tiếp C", 0.5, new List<Guid> { targetSkillId }, DomainCode: "DOM_MATH", SubjectName: "Toán", ChapterName: "Chương 1", LessonName: "Bài 3")
+            });
+
+        var handler = new StartPrescriptionStageCommandHandler(
+            roadmapRepo.Object, stageRepo.Object, profileRepo.Object, predRepo.Object, prescRepo.Object, contentGrpc.Object);
+
+        var res = await handler.Handle(
+            new StartPrescriptionStageCommand(studentId, new StartPrescriptionStageRequestDto { SkillId = targetSkillId, UnlockPrerequisites = true }),
+            CancellationToken.None);
+
+        Assert.True(res.IsSuccess);
+        Assert.True(res.Value!.TargetNodeLocked);
+        Assert.Equal("DOM_MATH", res.Value.DomainCode);
+
+        var prereqNode = roadmap.Nodes.Single(n => n.SkillId == prereqSkillId);
+        var targetNode = roadmap.Nodes.Single(n => n.SkillId == targetSkillId);
+        var succNode = roadmap.Nodes.Single(n => n.SkillId == succSkillId);
+
+        Assert.Equal("IN_PROGRESS", prereqNode.Status);
+        Assert.Equal("LOCKED", targetNode.Status);
+        Assert.Equal("LOCKED", succNode.Status);
+        Assert.Equal(prereqNode.NodeId, res.Value.RecommendedStartNodeId);
+    }
+
+    [Fact]
+    public async Task Handle_WhenNoExplicitPrerequisitesExist_ShouldUnlockTargetWithoutCreatingFakeAlphabeticalLinks()
+    {
+        var studentId = Guid.NewGuid();
+        var unrelatedPrevSkillId = Guid.NewGuid();
+        var targetSkillId = Guid.NewGuid();
+        var roadmapId = Guid.NewGuid();
+
+        var roadmap = new LearningRoadmap
+        {
+            RoadmapId = roadmapId,
+            StudentId = studentId,
+            Status = "ACTIVE",
+            IsTeacherApproved = true,
+            Nodes = new List<RoadmapNode>()
+        };
+
+        var roadmapRepo = new Mock<ILearningRoadmapRepository>();
+        roadmapRepo.Setup(r => r.GetActiveByStudentIdAsync(studentId, It.IsAny<CancellationToken>())).ReturnsAsync(roadmap);
+
+        var stageRepo = new Mock<IStageProgressRepository>();
+        var profileRepo = new Mock<ILearningProfileRepository>();
+        profileRepo.Setup(r => r.GetByStudentIdAsync(studentId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<LearningProfile>
+            {
+                new LearningProfile { StudentId = studentId, SkillId = targetSkillId, MasteryScore = 0.35 }
+            });
+
+        var predRepo = new Mock<IScorePredictionRepository>();
+        var prescRepo = new Mock<IScorePrescriptionRepository>();
+        var contentGrpc = new Mock<IContentGrpcClient>();
+        contentGrpc.Setup(c => c.GetSkillsTreeAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<SkillTreeNodeDto>
+            {
+                new SkillTreeNodeDto(unrelatedPrevSkillId, "Bài A không liên quan", 0.3, new List<Guid>(), DomainCode: "DOM_NAT_SCI", SubjectName: "Sinh học", ChapterName: "Chương 1", LessonName: "Bài 1"),
+                new SkillTreeNodeDto(targetSkillId, "Bài B độc lập", 0.5, new List<Guid>(), DomainCode: "DOM_NAT_SCI", SubjectName: "Sinh học", ChapterName: "Chương 1", LessonName: "Bài 2")
+            });
+
+        var handler = new StartPrescriptionStageCommandHandler(
+            roadmapRepo.Object, stageRepo.Object, profileRepo.Object, predRepo.Object, prescRepo.Object, contentGrpc.Object);
+
+        var res = await handler.Handle(
+            new StartPrescriptionStageCommand(studentId, new StartPrescriptionStageRequestDto { SkillId = targetSkillId, UnlockPrerequisites = true }),
+            CancellationToken.None);
+
+        Assert.True(res.IsSuccess);
+        Assert.False(res.Value!.TargetNodeLocked);
+        Assert.Empty(res.Value.UnmasteredPrerequisites);
+        var onlyNode = Assert.Single(roadmap.Nodes);
+        Assert.Equal("IN_PROGRESS", onlyNode.Status);
+        Assert.Equal(targetSkillId, onlyNode.SkillId);
+    }
 }

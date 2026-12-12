@@ -202,6 +202,16 @@ public class GetMyForecastQueryHandler : IRequestHandler<GetMyForecastQuery, Res
             return true;
         }
 
+        // Nếu JSON PrescriptionItems cũ bị lỗi schema/rỗng tên + 0 điểm + 0 giờ -> tự tính lại Toa bù điểm mới
+        var parsed = DeserializePrescriptions(prediction.PrescriptionItems);
+        if (parsed.Count > 0 && parsed.All(p =>
+                p.DeltaScore <= 0 &&
+                p.StudyHoursNeeded <= 0 &&
+                string.IsNullOrWhiteSpace(p.PatternName)))
+        {
+            return true;
+        }
+
         return string.Equals(prediction.CalculationSource, "AUTO_INIT", StringComparison.OrdinalIgnoreCase)
                && prediction.PredictedScore == 800
                && prediction.TargetScore == 850
@@ -256,19 +266,5 @@ public class GetMyForecastQueryHandler : IRequestHandler<GetMyForecastQuery, Res
     }
 
     private static List<PrescriptionItemDto> DeserializePrescriptions(string? json)
-    {
-        if (string.IsNullOrWhiteSpace(json))
-        {
-            return new List<PrescriptionItemDto>();
-        }
-
-        try
-        {
-            return JsonSerializer.Deserialize<List<PrescriptionItemDto>>(json) ?? new List<PrescriptionItemDto>();
-        }
-        catch
-        {
-            return new List<PrescriptionItemDto>();
-        }
-    }
+        => PrescriptionItemDto.DeserializeList(json);
 }

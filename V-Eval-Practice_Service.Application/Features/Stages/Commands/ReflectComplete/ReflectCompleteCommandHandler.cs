@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.Extensions.Logging;
+using V_Eval_Practice_Service.Application.Common.Interfaces;
 using V_Eval_Practice_Service.Application.Common.Interfaces.Repositories;
 using V_Eval_Practice_Service.Application.Common.Models;
 using V_Eval_Practice_Service.Application.Features.Predictions.Commands.RecalculatePrediction;
@@ -23,6 +24,7 @@ public class ReflectCompleteCommandHandler : IRequestHandler<ReflectCompleteComm
     private readonly IScorePrescriptionRepository? _scorePrescriptionRepository;
     private readonly IScorePredictionRepository? _scorePredictionRepository;
     private readonly ISender? _mediator;
+    private readonly IContentGrpcClient? _contentGrpcClient;
 
     public ReflectCompleteCommandHandler(
         IStageProgressRepository stageProgressRepository,
@@ -31,7 +33,8 @@ public class ReflectCompleteCommandHandler : IRequestHandler<ReflectCompleteComm
         ILogger<ReflectCompleteCommandHandler> logger,
         IScorePrescriptionRepository? scorePrescriptionRepository = null,
         IScorePredictionRepository? scorePredictionRepository = null,
-        ISender? mediator = null)
+        ISender? mediator = null,
+        IContentGrpcClient? contentGrpcClient = null)
     {
         _stageProgressRepository = stageProgressRepository;
         _roadmapRepository = roadmapRepository;
@@ -40,6 +43,7 @@ public class ReflectCompleteCommandHandler : IRequestHandler<ReflectCompleteComm
         _scorePrescriptionRepository = scorePrescriptionRepository;
         _scorePredictionRepository = scorePredictionRepository;
         _mediator = mediator;
+        _contentGrpcClient = contentGrpcClient;
     }
 
     public async Task<Result<ReflectCompleteResponseDto>> Handle(ReflectCompleteCommand request, CancellationToken ct)
@@ -90,20 +94,71 @@ public class ReflectCompleteCommandHandler : IRequestHandler<ReflectCompleteComm
                 roadmap.UpdatedAt = DateTime.UtcNow;
             }
 
-            // Mở khóa chặng học tiếp theo đang bị khóa (LOCKED)
-            var nextNode = await _roadmapRepository.GetNextLockedNodeAsync(
-                progress.RoadmapNode.RoadmapId,
-                progress.RoadmapNode.StepOrder,
-                ct);
-
-            if (nextNode != null)
+            // Mở khóa dây chuyền chuẩn DAG: ưu tiên mở các chặng con đang LOCKED có tiên quyết là chặng vừa hoàn thành (và đủ mọi tiên quyết >= 85% / COMPLETED)
+            bool unlockedByDag = false;
+            if (_contentGrpcClient != null && progress.RoadmapNode.Roadmap?.Nodes != null && progress.RoadmapNode.SkillId != Guid.Empty)
             {
-                nextNode.Status = "IN_PROGRESS";
-                nextNode.UnlockedAt = DateTime.UtcNow;
-                nextUnlockedNodeId = nextNode.NodeId;
+                try
+                {
+                    var skillsTree = await _contentGrpcClient.GetSkillsTreeAsync(ct);
+                    var profiles = await _learningProfileRepository.GetByStudentIdAsync(progress.StudentId, ct);
+                    var masteryMap = profiles
+                        .GroupBy(p => p.SkillId)
+                        .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.LastUpdated).First().MasteryScore);
+                    masteryMap[progress.RoadmapNode.SkillId] = Math.Max(masteryMap.GetValueOrDefault(progress.RoadmapNode.SkillId, 0.0), progress.BktMasteryPlt);
 
-                _logger.LogInformation("Đã tự động mở khóa chặng học tiếp theo {NextNodeId} (Thứ tự {StepOrder}) trên lộ trình {RoadmapId}.",
-                    nextNode.NodeId, nextNode.StepOrder, progress.RoadmapNode.RoadmapId);
+                    var skillLookup = skillsTree.ToDictionary(s => s.SkillId, s => s);
+                    var nodesBySkill = progress.RoadmapNode.Roadmap.Nodes
+                        .GroupBy(n => n.SkillId)
+                        .ToDictionary(g => g.Key, g => g.First());
+
+                    var lockedChildren = progress.RoadmapNode.Roadmap.Nodes
+                        .Where(n => string.Equals(n.Status, "LOCKED", StringComparison.OrdinalIgnoreCase)
+                                    && skillLookup.TryGetValue(n.SkillId, out var sk)
+                                    && sk.PrerequisiteIds != null
+                                    && sk.PrerequisiteIds.Contains(progress.RoadmapNode.SkillId))
+                        .OrderBy(n => n.StepOrder)
+                        .ToList();
+
+                    foreach (var child in lockedChildren)
+                    {
+                        var childSkill = skillLookup[child.SkillId];
+                        bool allPrereqsSatisfied = childSkill.PrerequisiteIds.All(pid =>
+                            (nodesBySkill.TryGetValue(pid, out var pNode) && string.Equals(pNode.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase)) ||
+                            (masteryMap.TryGetValue(pid, out var pm) && pm >= 0.85));
+
+                        if (allPrereqsSatisfied)
+                        {
+                            child.Status = "IN_PROGRESS";
+                            child.UnlockedAt = DateTime.UtcNow;
+                            nextUnlockedNodeId ??= child.NodeId;
+                            unlockedByDag = true;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Không thể kiểm tra mở khóa dây chuyền DAG từ Content gRPC, fallback mở tuần tự StepOrder.");
+                }
+            }
+
+            // Fallback mở khóa chặng học tiếp theo đang bị khóa (LOCKED) theo StepOrder nếu không có nhánh DAG tường minh nào được mở
+            if (!unlockedByDag)
+            {
+                var nextNode = await _roadmapRepository.GetNextLockedNodeAsync(
+                    progress.RoadmapNode.RoadmapId,
+                    progress.RoadmapNode.StepOrder,
+                    ct);
+
+                if (nextNode != null)
+                {
+                    nextNode.Status = "IN_PROGRESS";
+                    nextNode.UnlockedAt = DateTime.UtcNow;
+                    nextUnlockedNodeId = nextNode.NodeId;
+
+                    _logger.LogInformation("Đã tự động mở khóa chặng học tiếp theo {NextNodeId} (Thứ tự {StepOrder}) trên lộ trình {RoadmapId}.",
+                        nextNode.NodeId, nextNode.StepOrder, progress.RoadmapNode.RoadmapId);
+                }
             }
 
             await _roadmapRepository.SaveChangesAsync(ct);

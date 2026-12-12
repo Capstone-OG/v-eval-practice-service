@@ -211,91 +211,104 @@ public class StartPrescriptionStageCommandHandler
             await _roadmapRepo.AddNodeAsync(targetNode, ct);
         }
 
-        // Quy tắc 3 & Mở rộng ±1 (1 Tiên quyết TRƯỚC + 1 Kế tiếp SAU):
-        // Kiểm tra kiến thức nền tiên quyết (mastery < 85%) + node kế tiếp sau -> thêm/đánh dấu ưu tiên vào chương trình chính
+        // Quy tắc 3 & Khóa tuần tự chuẩn DAG (>= 85%):
+        // Chỉ dựa trên cạnh tiên quyết tường minh (PrerequisiteIds) — tuyệt đối không nối bừa theo tên chương.
+        // Nếu còn bất kỳ nút nền tảng bên trái nào chưa đạt >= 85% (hoặc chưa COMPLETED) -> mở nút nền đầu tiên, KHÓA nút Toa bù điểm và nút Kế tiếp sau.
         var unmasteredPrerequisites = new List<UnmasteredPrerequisiteDto>();
+        Guid? recommendedStartNodeId = targetNode.NodeId;
+
         if (targetSkill != null)
         {
-            // Sắp xếp kỹ năng cùng môn học để tìm node liền kề trước/sau khi chưa có cạnh explicit
-            var sameSubjectTrack = skillTree
-                .Where(s => string.Equals(s.SubjectName, targetSkill.SubjectName, StringComparison.OrdinalIgnoreCase)
-                            && string.Equals(s.DomainCode, targetSkill.DomainCode, StringComparison.OrdinalIgnoreCase))
-                .OrderBy(s => s.ChapterName, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(s => s.LessonName, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            int targetTrackIdx = sameSubjectTrack.FindIndex(s => s.SkillId == targetSkill.SkillId);
-
-            // 1. Tìm 1 kỹ năng nền tảng TRƯỚC (ưu tiên explicit PrerequisiteIds, fallback node liền trước cùng môn)
-            var candidatePrereqIds = (targetSkill.PrerequisiteIds ?? Array.Empty<Guid>())
+            // 1. Kiểm tra toàn bộ kỹ năng tiên quyết tường minh bên trái
+            var explicitPrereqIds = (targetSkill.PrerequisiteIds ?? Array.Empty<Guid>())
                 .Where(pid => pid != Guid.Empty && pid != req.SkillId)
                 .Distinct()
                 .ToList();
 
-            if (candidatePrereqIds.Count == 0 && targetTrackIdx > 0)
+            var unmasteredExplicitPrereqIds = new List<Guid>();
+            foreach (var pid in explicitPrereqIds)
             {
-                candidatePrereqIds.Add(sameSubjectTrack[targetTrackIdx - 1].SkillId);
+                var pNode = roadmap.Nodes.FirstOrDefault(n => n.SkillId == pid);
+                bool pCompleted = pNode != null && string.Equals(pNode.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase);
+                double pMastery = masteryBySkill.TryGetValue(pid, out var pm) ? pm : 0.0;
+                if (!pCompleted && pMastery < MasteryThreshold)
+                {
+                    unmasteredExplicitPrereqIds.Add(pid);
+                }
             }
 
-            foreach (var prereqId in candidatePrereqIds.Take(1))
+            // Nếu có tiên quyết bên trái chưa đạt >= 85%: chỉ mở nút nền đầu tiên chưa đạt (học trước), KHÓA nút Toa bù điểm trung tâm
+            if (unmasteredExplicitPrereqIds.Count > 0)
             {
-                var prereqMastery = masteryBySkill.TryGetValue(prereqId, out var pm) ? pm : 0.0;
-                if (prereqMastery >= MasteryThreshold) continue;
-
-                var prereqInfo = skillMap.TryGetValue(prereqId, out var ps) ? ps : null;
-                var prereqName = prereqInfo?.Name ?? "Kiến thức nền tiên quyết";
-                var prereqNode = roadmap.Nodes.FirstOrDefault(n => n.SkillId == prereqId);
-                bool unlockedForStudy = false;
-
-                if (prereqNode == null && req.UnlockPrerequisites)
+                bool unlockedFirstPrereq = false;
+                foreach (var prereqId in unmasteredExplicitPrereqIds)
                 {
-                    // Chưa có trong lộ trình chính -> bổ sung luôn ngay trước chặng lõi & đánh dấu ưu tiên
-                    int preStep = Math.Max(1, targetNode.StepOrder);
-                    foreach (var n in roadmap.Nodes.Where(n => n.StepOrder >= preStep))
+                    var prereqMastery = masteryBySkill.TryGetValue(prereqId, out var pm) ? pm : 0.0;
+                    var prereqInfo = skillMap.TryGetValue(prereqId, out var ps) ? ps : null;
+                    var prereqName = prereqInfo?.Name ?? "Kiến thức nền tiên quyết";
+                    var prereqNode = roadmap.Nodes.FirstOrDefault(n => n.SkillId == prereqId);
+                    bool shouldUnlockThis = req.UnlockPrerequisites && !unlockedFirstPrereq;
+                    bool unlockedForStudy = false;
+
+                    if (prereqNode == null && shouldUnlockThis)
                     {
-                        n.StepOrder += 1;
+                        int preStep = Math.Max(1, targetNode.StepOrder);
+                        foreach (var n in roadmap.Nodes.Where(n => n.StepOrder >= preStep))
+                        {
+                            n.StepOrder += 1;
+                        }
+                        prereqNode = new RoadmapNode
+                        {
+                            NodeId = Guid.NewGuid(),
+                            RoadmapId = roadmap.RoadmapId,
+                            SkillId = prereqId,
+                            StepOrder = preStep,
+                            MaterialId = prereqInfo?.MaterialId,
+                            Status = "IN_PROGRESS",
+                            IsPruned = false,
+                            UnlockedAt = now,
+                            SourceType = "PRESCRIPTION",
+                            IsPrescriptionBoost = true,
+                            ReopenedCount = 0
+                        };
+                        roadmap.Nodes.Add(prereqNode);
+                        await _roadmapRepo.AddNodeAsync(prereqNode, ct);
+                        unlockedForStudy = true;
+                        unlockedFirstPrereq = true;
+                        recommendedStartNodeId = prereqNode.NodeId;
                     }
-                    prereqNode = new RoadmapNode
+                    else if (prereqNode != null)
                     {
-                        NodeId = Guid.NewGuid(),
-                        RoadmapId = roadmap.RoadmapId,
+                        prereqNode.IsPrescriptionBoost = true;
+                        prereqNode.IsPruned = false;
+                        if (shouldUnlockThis && string.Equals(prereqNode.Status, "LOCKED", StringComparison.OrdinalIgnoreCase))
+                        {
+                            prereqNode.Status = "IN_PROGRESS";
+                            prereqNode.UnlockedAt ??= now;
+                        }
+                        unlockedForStudy = string.Equals(prereqNode.Status, "IN_PROGRESS", StringComparison.OrdinalIgnoreCase);
+                        if (unlockedForStudy && !unlockedFirstPrereq)
+                        {
+                            unlockedFirstPrereq = true;
+                            recommendedStartNodeId = prereqNode.NodeId;
+                        }
+                    }
+
+                    unmasteredPrerequisites.Add(new UnmasteredPrerequisiteDto
+                    {
                         SkillId = prereqId,
-                        StepOrder = preStep,
-                        MaterialId = prereqInfo?.MaterialId,
-                        Status = "IN_PROGRESS",
-                        IsPruned = false,
-                        UnlockedAt = now,
-                        SourceType = "PRESCRIPTION",
-                        IsPrescriptionBoost = true,
-                        ReopenedCount = 0
-                    };
-                    roadmap.Nodes.Add(prereqNode);
-                    await _roadmapRepo.AddNodeAsync(prereqNode, ct);
-                    unlockedForStudy = true;
-                }
-                else if (prereqNode != null)
-                {
-                    prereqNode.IsPrescriptionBoost = true;
-                    prereqNode.IsPruned = false;
-                    if (req.UnlockPrerequisites && string.Equals(prereqNode.Status, "LOCKED", StringComparison.OrdinalIgnoreCase))
-                    {
-                        prereqNode.Status = "IN_PROGRESS";
-                        prereqNode.UnlockedAt ??= now;
-                    }
-                    unlockedForStudy = string.Equals(prereqNode.Status, "IN_PROGRESS", StringComparison.OrdinalIgnoreCase);
+                        SkillName = prereqName,
+                        CurrentMastery = Math.Round(prereqMastery, 4),
+                        RoadmapNodeId = prereqNode?.NodeId,
+                        UnlockedForStudy = unlockedForStudy
+                    });
                 }
 
-                unmasteredPrerequisites.Add(new UnmasteredPrerequisiteDto
-                {
-                    SkillId = prereqId,
-                    SkillName = prereqName,
-                    CurrentMastery = Math.Round(prereqMastery, 4),
-                    RoadmapNodeId = prereqNode?.NodeId,
-                    UnlockedForStudy = unlockedForStudy
-                });
+                // Khóa nút trung tâm cho tới khi toàn bộ nút nền bên trái đạt >= 85%
+                targetNode.Status = "LOCKED";
             }
 
-            // 2. Tìm 1 kỹ năng liền kề SAU (ưu tiên node trỏ ngược tới targetSkill, fallback node liền sau cùng môn)
+            // 2. Tìm tối đa 1 kỹ năng kế tiếp tường minh SAU (có PrerequisiteIds chứa targetSkill) — LUÔN KHÓA (LOCKED) cho tới khi hoàn thành targetNode >= 85%
             Guid? successorId = skillTree
                 .Where(s => s.SkillId != req.SkillId
                             && s.PrerequisiteIds != null
@@ -303,15 +316,6 @@ public class StartPrescriptionStageCommandHandler
                             && (!masteryBySkill.TryGetValue(s.SkillId, out var sm) || sm < MasteryThreshold))
                 .Select(s => (Guid?)s.SkillId)
                 .FirstOrDefault();
-
-            if (!successorId.HasValue && targetTrackIdx >= 0 && targetTrackIdx < sameSubjectTrack.Count - 1)
-            {
-                var nextCand = sameSubjectTrack[targetTrackIdx + 1];
-                if (!masteryBySkill.TryGetValue(nextCand.SkillId, out var sm) || sm < MasteryThreshold)
-                {
-                    successorId = nextCand.SkillId;
-                }
-            }
 
             if (successorId.HasValue && successorId.Value != Guid.Empty && successorId.Value != req.SkillId)
             {
@@ -331,9 +335,9 @@ public class StartPrescriptionStageCommandHandler
                         SkillId = successorId.Value,
                         StepOrder = nextStep,
                         MaterialId = succInfo?.MaterialId,
-                        Status = "IN_PROGRESS",
+                        Status = "LOCKED",
                         IsPruned = false,
-                        UnlockedAt = now,
+                        UnlockedAt = null,
                         SourceType = "PRESCRIPTION",
                         IsPrescriptionBoost = true,
                         ReopenedCount = 0
@@ -345,6 +349,7 @@ public class StartPrescriptionStageCommandHandler
                 {
                     succNode.IsPrescriptionBoost = true;
                     succNode.IsPruned = false;
+                    succNode.Status = "LOCKED";
                 }
             }
         }
@@ -399,12 +404,16 @@ public class StartPrescriptionStageCommandHandler
             }
         }
 
-        string msg = action switch
-        {
-            "CREATED_NEW" => "Đã bổ sung chuyên đề từ Toa bù điểm vào đầu Lộ trình cá nhân hóa. Bạn có thể học ngay 4 pha P-L-A-R!",
-            "REOPENED" => $"Đã mở lại chặng học (lượt ôn #{attemptNo}) từ Toa bù điểm để củng cố lại lỗ hổng kiến thức.",
-            _ => "Chuyên đề đã có trong lộ trình — hệ thống đã mở khóa và đẩy lên nhóm ưu tiên Toa bù điểm!"
-        };
+        bool targetNodeLocked = string.Equals(targetNode.Status, "LOCKED", StringComparison.OrdinalIgnoreCase);
+
+        string msg = targetNodeLocked && unmasteredPrerequisites.Count > 0
+            ? $"Đã đưa chuyên đề vào Sơ đồ DAG cá nhân! Cần hoàn thành kiến thức nền '{unmasteredPrerequisites[0].SkillName}' đạt >= 85% trước để mở khóa chặng này."
+            : action switch
+            {
+                "CREATED_NEW" => "Đã bổ sung chuyên đề từ Toa bù điểm vào Sơ đồ DAG cá nhân. Bạn có thể bắt đầu học ngay 4 pha P-L-A-R!",
+                "REOPENED" => $"Đã mở lại chặng học (lượt ôn #{attemptNo}) từ Toa bù điểm trên Sơ đồ DAG cá nhân.",
+                _ => "Chuyên đề đã có trong lộ trình — hệ thống đã đẩy lên nhóm ưu tiên Toa bù điểm trên Sơ đồ DAG cá nhân!"
+            };
 
         return Result<StartPrescriptionStageResponseDto>.Success(new StartPrescriptionStageResponseDto
         {
@@ -419,21 +428,13 @@ public class StartPrescriptionStageCommandHandler
             AttemptNo = attemptNo,
             IsTeacherApproved = roadmap.IsTeacherApproved,
             UnmasteredPrerequisites = unmasteredPrerequisites,
+            DomainCode = targetSkill?.DomainCode,
+            TargetNodeLocked = targetNodeLocked,
+            RecommendedStartNodeId = recommendedStartNodeId,
             Message = msg
         });
     }
 
     private static List<PrescriptionItemDto> DeserializePrescriptionJson(string? json)
-    {
-        if (string.IsNullOrWhiteSpace(json)) return new List<PrescriptionItemDto>();
-        try
-        {
-            return JsonSerializer.Deserialize<List<PrescriptionItemDto>>(json,
-                new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new List<PrescriptionItemDto>();
-        }
-        catch
-        {
-            return new List<PrescriptionItemDto>();
-        }
-    }
+        => PrescriptionItemDto.DeserializeList(json);
 }

@@ -75,6 +75,15 @@ public class StartPrescriptionStageResponseDto
     [JsonPropertyName("unmastered_prerequisites")]
     public List<UnmasteredPrerequisiteDto> UnmasteredPrerequisites { get; set; } = new();
 
+    [JsonPropertyName("domain_code")]
+    public string? DomainCode { get; set; }
+
+    [JsonPropertyName("target_node_locked")]
+    public bool TargetNodeLocked { get; set; }
+
+    [JsonPropertyName("recommended_start_node_id")]
+    public Guid? RecommendedStartNodeId { get; set; }
+
     [JsonPropertyName("message")]
     public string Message { get; set; } = string.Empty;
 }
