@@ -67,15 +67,7 @@ public class SubmitPrescriptionSessionCommandHandler : IRequestHandler<SubmitPre
                 Error.NotFound("Prediction.NotFound", "Chưa tìm thấy dữ liệu Toa thuốc bù điểm cho học sinh này."));
         }
 
-        List<PrescriptionItemDto> prescriptions;
-        try
-        {
-            prescriptions = JsonSerializer.Deserialize<List<PrescriptionItemDto>>(prediction.PrescriptionItems, JsonOptions) ?? new();
-        }
-        catch
-        {
-            prescriptions = new List<PrescriptionItemDto>();
-        }
+        var prescriptions = PrescriptionItemDto.DeserializeList(prediction.PrescriptionItems);
 
         var targetPrescription = prescriptions.FirstOrDefault(p =>
             string.Equals(p.PatternId, command.PatternId, StringComparison.OrdinalIgnoreCase));
