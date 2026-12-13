@@ -30,27 +30,13 @@ public class GetCampusComparativeHeatmapQueryHandler : IRequestHandler<GetCampus
         _logger.LogInformation("[Campus Heatmap] Bắt đầu tổng hợp số liệu so sánh cấp cơ sở cho Campus {CampusId}...", campusId);
 
         var classes = await _heatmapRepo.GetClassesByCampusIdAsync(campusId, ct);
-        if (!classes.Any())
-        {
-            // Trả về dữ liệu mặc định chuẩn cho campus mới hoặc đang chuẩn bị năm học
-            classes = new List<Domain.Entities.Class>
-            {
-                new()
-                {
-                    ClassId = Guid.NewGuid(),
-                    CampusId = campusId,
-                    Name = "Lớp 12A1 Cơ sở V-Eval",
-                    Status = "ACTIVE"
-                }
-            };
-        }
 
-        var domains = new List<(string Code, string Name, double FallbackScore)>
+        var domains = new List<(string Code, string Name)>
         {
-            ("DOM_LANG", "Sử dụng Ngôn ngữ", 76.5),
-            ("DOM_MATH", "Toán & Tư duy Logic", 74.2),
-            ("DOM_NAT_SCI", "Khoa học Tự nhiên", 68.0),
-            ("DOM_SOC_SCI", "Khoa học Xã hội", 71.4)
+            ("DOM_LANG", "Sử dụng Ngôn ngữ"),
+            ("DOM_MATH", "Toán & Tư duy Logic"),
+            ("DOM_NAT_SCI", "Khoa học Tự nhiên"),
+            ("DOM_SOC_SCI", "Khoa học Xã hội")
         };
 
         var classComparisons = new List<ClassComparisonDto>();
@@ -58,31 +44,31 @@ public class GetCampusComparativeHeatmapQueryHandler : IRequestHandler<GetCampus
         foreach (var c in classes)
         {
             int studentCount = await _heatmapRepo.GetClassStudentCountAsync(c.ClassId, ct);
-            if (studentCount == 0) studentCount = 20;
 
             var summaries = await _heatmapRepo.GetSummariesByClassIdAsync(c.ClassId, ct);
 
             var domainMasteries = new List<ClassDomainMasteryDto>();
-            foreach (var (code, _, fallback) in domains)
+            foreach (var (code, _) in domains)
             {
                 var domainSummaries = summaries.Where(s => s.DomainCode == code).ToList();
                 double avgPlt = domainSummaries.Any()
                     ? Math.Round(domainSummaries.Average(s => s.AveragePlt), 2)
-                    : Math.Round(fallback / 100.0, 2);
+                    : 0.0;
 
                 double strugglingRate = domainSummaries.Any()
                     ? Math.Round(domainSummaries.Average(s => s.StrugglingRate), 2)
-                    : 0.15;
+                    : 0.0;
 
                 domainMasteries.Add(new ClassDomainMasteryDto(code, avgPlt, strugglingRate));
             }
 
+            bool hasAnySummary = summaries.Any();
             string riskLevel = "SAFE";
-            if (domainMasteries.Any(d => d.StrugglingRate >= 0.25 || d.AveragePlt < 0.60))
+            if (hasAnySummary && domainMasteries.Any(d => d.StrugglingRate >= 0.25 || (d.AveragePlt > 0 && d.AveragePlt < 0.60)))
             {
                 riskLevel = "HIGH_RISK";
             }
-            else if (domainMasteries.Any(d => d.StrugglingRate >= 0.15 || d.AveragePlt < 0.70))
+            else if (hasAnySummary && domainMasteries.Any(d => d.StrugglingRate >= 0.15 || (d.AveragePlt > 0 && d.AveragePlt < 0.70)))
             {
                 riskLevel = "MEDIUM_RISK";
             }
@@ -90,24 +76,24 @@ public class GetCampusComparativeHeatmapQueryHandler : IRequestHandler<GetCampus
             classComparisons.Add(new ClassComparisonDto(
                 ClassId: c.ClassId,
                 ClassName: c.Name,
-                TeacherName: "ThS. Giảng viên Chuyên môn",
+                TeacherName: "Chưa phân công",
                 TotalStudents: studentCount,
                 DomainMasteries: domainMasteries,
                 OverallRiskLevel: riskLevel
             ));
         }
 
-        // Tính trung bình toàn cơ sở cho 4 phân môn
+        // Tính trung bình toàn cơ sở cho 4 phân môn từ dữ liệu thực tế
         var domainAverages = domains.Select(d =>
         {
             var allClassDomainMasteries = classComparisons
                 .SelectMany(comp => comp.DomainMasteries)
-                .Where(m => m.DomainCode == d.Code)
+                .Where(m => m.DomainCode == d.Code && m.AveragePlt > 0)
                 .ToList();
 
             double avg = allClassDomainMasteries.Any()
                 ? Math.Round(allClassDomainMasteries.Average(m => m.AveragePlt) * 100.0, 1)
-                : d.FallbackScore;
+                : 0.0;
 
             return new DomainAverageDto(d.Code, d.Name, avg);
         }).ToList();

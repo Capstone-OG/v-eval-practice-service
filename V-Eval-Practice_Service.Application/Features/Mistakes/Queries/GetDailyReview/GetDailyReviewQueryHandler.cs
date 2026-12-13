@@ -119,31 +119,10 @@ public class GetDailyReviewQueryHandler : IRequestHandler<GetDailyReviewQuery, R
                 );
             }
 
-            // 2. Fallback: Nếu không kết nối được Content Service, sinh câu hỏi biến thể củng cố an toàn
             if (reviewQ == null)
             {
-                reviewQ = new DailyReviewQuestionDto(
-                    MistakeNotebookId: item.Id,
-                    OriginalQuestionId: item.QuestionId,
-                    ReviewQuestionId: item.QuestionId,
-                    SkillId: item.SkillId,
-                    SkillName: "Chuyên đề trọng tâm",
-                    PatternId: item.PatternId,
-                    Content: $"[Câu hỏi biến thể ôn tập] Kiểm tra và củng cố kiến thức cho dạng bài: {item.PatternId}. Phương án nào dưới đây mô tả chính xác phương pháp suy luận chuẩn?",
-                    Options: new List<DailyReviewOptionDto>
-                    {
-                        new("A", "Áp dụng định nghĩa và định lý cơ sở theo tuần tự các bước"),
-                        new("B", "Phán đoán trực giác bỏ qua các bước biến đổi trung gian"),
-                        new("C", "Bỏ qua điều kiện xác định và tập nghiệm"),
-                        new("D", "Chọn phương án ngẫu nhiên không qua kiểm tra")
-                    },
-                    DifficultyLevel: 2,
-                    ReviewCount: item.ReviewCount,
-                    ConsecutiveCorrect: item.ConsecutiveCorrectReviews,
-                    CognitiveErrorTag: item.CognitiveErrorTag,
-                    StudentNotes: item.StudentNotes,
-                    IsIsomorphicVariant: false
-                );
+                _logger.LogWarning("[SM-2 Daily Review] Bỏ qua mục lỗi sai {MistakeId} (SkillId={SkillId}) do Content Service không có câu hỏi thực.", item.Id, item.SkillId);
+                continue;
             }
 
             questions.Add(reviewQ);

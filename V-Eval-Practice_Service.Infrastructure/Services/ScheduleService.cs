@@ -147,7 +147,6 @@ public class ScheduleService : IScheduleService
         bool? isActive = null,
         CancellationToken ct = default)
     {
-        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
         var query = _context.Courses.AsNoTracking().AsQueryable();
 
         if (campusId.HasValue && campusId.Value != Guid.Empty)
@@ -204,7 +203,6 @@ public class ScheduleService : IScheduleService
                 Error.Validation("Schedule.InvalidCourse", "Mã khóa học (Code) và tên khóa học (Name) không được để trống."));
         }
 
-        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
         var normalizedCode = request.Code.Trim().ToUpperInvariant();
         var exists = await _context.Courses.AnyAsync(c => c.Code == normalizedCode, ct);
         if (exists)
@@ -272,7 +270,6 @@ public class ScheduleService : IScheduleService
         UpdateCourseRequestDto request,
         CancellationToken ct = default)
     {
-        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
         var course = await _context.Courses.FirstOrDefaultAsync(c => c.CourseId == courseId, ct);
         if (course == null)
         {
@@ -392,7 +389,6 @@ public class ScheduleService : IScheduleService
         Guid courseId,
         CancellationToken ct = default)
     {
-        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
         var course = await _context.Courses.FirstOrDefaultAsync(c => c.CourseId == courseId, ct);
         if (course == null)
         {

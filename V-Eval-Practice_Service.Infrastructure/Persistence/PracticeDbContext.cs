@@ -39,7 +39,6 @@ public class PracticeDbContext : DbContext
     public DbSet<CourseRegistration> CourseRegistrations => Set<CourseRegistration>();
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
-    public DbSet<ClassPromotionRecommendation> ClassPromotionRecommendations => Set<ClassPromotionRecommendation>();
 
     // Class Schedules, Sessions & Attendances (v_eval_practice)
     public DbSet<ClassSchedule> ClassSchedules => Set<ClassSchedule>();
@@ -933,42 +932,6 @@ public class PracticeDbContext : DbContext
 
             entity.HasIndex(e => new { e.CampusId, e.CourseId, e.CohortYear })
                   .HasDatabaseName("idx_cohortoutcomesummaries_campus_course");
-        });
-
-        modelBuilder.Entity<ClassPromotionRecommendation>(entity =>
-        {
-            entity.ToTable("ClassPromotionRecommendations", "v_eval_practice");
-            entity.HasKey(e => e.RecommendationId);
-
-            entity.Property(e => e.RecommendationId).HasColumnName("recommendation_id");
-            entity.Property(e => e.StudentId).HasColumnName("student_id").IsRequired();
-            entity.Property(e => e.CurrentClassId).HasColumnName("current_class_id").IsRequired();
-            entity.Property(e => e.TargetClassId).HasColumnName("target_class_id");
-            entity.Property(e => e.DomainCode).HasColumnName("domain_code").HasMaxLength(50);
-            entity.Property(e => e.SourceSubmissionId).HasColumnName("source_submission_id");
-            entity.Property(e => e.MasteryScore).HasColumnName("mastery_score").IsRequired();
-            entity.Property(e => e.ThresholdScore).HasColumnName("threshold_score").HasDefaultValue(0.80);
-            entity.Property(e => e.Reason).HasColumnName("reason").IsRequired();
-            entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(30).HasDefaultValue("PENDING").IsRequired();
-            entity.Property(e => e.ReviewedBy).HasColumnName("reviewed_by");
-            entity.Property(e => e.ReviewedAt).HasColumnName("reviewed_at");
-            entity.Property(e => e.ReviewNotes).HasColumnName("review_notes");
-            entity.Property(e => e.CreatedAt).HasColumnName("created_at");
-
-            entity.HasOne(e => e.CurrentClass)
-                  .WithMany()
-                  .HasForeignKey(e => e.CurrentClassId)
-                  .OnDelete(DeleteBehavior.Cascade);
-
-            entity.HasOne(e => e.TargetClass)
-                  .WithMany()
-                  .HasForeignKey(e => e.TargetClassId)
-                  .OnDelete(DeleteBehavior.SetNull);
-
-            entity.HasIndex(e => new { e.StudentId, e.Status })
-                  .HasDatabaseName("idx_classpromotionrecommendations_student_status");
-            entity.HasIndex(e => new { e.CurrentClassId, e.Status })
-                  .HasDatabaseName("idx_classpromotionrecommendations_class_status");
         });
     }
 }
