@@ -1,5 +1,17 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - PRACTICE SERVICE
 
+## [13/12/2026] - Phân Quyền Giảng Viên / Academic Manager / Director & API Xem Lại Nội Dung Đã Duyệt Cho Học Sinh
+- **Tách Bạch Quyền `IsManagerOnly` vs `IsDirectorOrAdmin` ([`ApiControllerBase.cs`](../V-Eval-Practice_Service.API/Controllers/Base/ApiControllerBase.cs), [`AiTutorController.cs`](../V-Eval-Practice_Service.API/Controllers/AiTutorController.cs), [`AiTutorWorkflowService.cs`](../V-Eval-Practice_Service.Application/Features/AiTutor/AiTutorWorkflowService.cs))**:
+  - Academic Manager chỉ xem được các mục thuộc quy trình xét duyệt từ Giảng viên (`PENDING_MANAGER_REVIEW`, `APPROVED_BY_MANAGER`, `REJECTED_RETURN_TO_TEACHER`), không được phép gọi trực tiếp `/override-exemplar`, `/add-trap`, `/resolve` (`403 Forbidden`); chỉ Academic Director / Admin giữ quyền can thiệp trực tiếp Knowledge Graph.
+  - Bổ sung validate bắt buộc lý do (`managerNotes` >= 3 ký tự) khi Academic Manager từ chối trả lại Giảng viên.
+  - Bổ sung `VerifyTeacherInteractionAccessAsync` kiểm tra quyền sở hữu lớp học tại `POST /interactions/{interactionId}/teacher-handle` và nâng ngưỡng fetch trước lọc (`Math.Max(limit, 250)`) tránh sót báo cáo lớp GV phụ trách.
+- **API Học Sinh Xem Lại Chỉnh Sửa Đã Duyệt ([`IAiTutorClient.cs`](../V-Eval-Practice_Service.Application/Common/Interfaces/IAiTutorClient.cs), [`AiTutorClient.cs`](../V-Eval-Practice_Service.Infrastructure/HttpClients/AiTutorClient.cs))**:
+  - Bổ sung `GET /api/practice/ai-tutor/my-interactions` trả lịch sử tương tác & bản chỉnh sửa đã duyệt của chính học sinh đang đăng nhập (`X-User-Id`).
+- **Kiểm Thử ([`AiTutorWorkflowTests.cs`](../V-Eval-Practice_Service.Tests/Features/AiTutor/AiTutorWorkflowTests.cs))**:
+  - Bổ sung 3 test mới (`GetEnrichedInteractions_WhenManagerOnly_ShouldExcludeRawUnsubmittedItems`, `SubmitManagerReview_WhenRejectedWithoutReason_ShouldFailValidation`, `VerifyTeacherInteractionAccess_ShouldAllowOwnStudentAndBlockOtherStudent`); `dotnet test` đạt **111/111 Passed**, isolated API build **0 Error(s)** (`9/9` `AiTutorWorkflowTests` Passed).
+
+---
+
 ## [09/12/2026] - Truyền & Áp Dụng `item_discrimination_a` Thật Từ Content gRPC Vào Diagnostic IRT, ZPD & BKT
 
 - **Đồng Bộ gRPC & Diagnostic Payload ([`content.proto`](../V-Eval-Practice_Service.Infrastructure/Protos/content.proto), [`IContentGrpcClient.cs`](../V-Eval-Practice_Service.Application/Common/Interfaces/IContentGrpcClient.cs), [`ContentGrpcClient.cs`](../V-Eval-Practice_Service.Infrastructure/GrpcClients/ContentGrpcClient.cs), [`IAiDiagnosticClient.cs`](../V-Eval-Practice_Service.Application/Common/Interfaces/IAiDiagnosticClient.cs), [`SubmitDiagnosticCommandHandler.cs`](../V-Eval-Practice_Service.Application/Features/DiagnosticSubmissions/Commands/SubmitDiagnostic/SubmitDiagnosticCommandHandler.cs))**:

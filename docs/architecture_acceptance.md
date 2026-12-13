@@ -1523,3 +1523,15 @@
 - **ZPD & BKT Metric Unification (`ZpdQuestionSelector.cs`, `GetNextQuestionQueryHandler.cs`, `SubmitAnswerCommandHandler.cs`)**:
   - Replaced hardcoded `1.20` and `bloomLevel >= 3 ? 1.35 : 1.20` placeholders with real Content `ItemDiscriminationA` (`[0.35, 2.50]` clamped), and removed the normal-ogive `1.7` multiplier from `ZpdQuestionSelector.CalculateIrt2PlProbability` so Flow 3 ZPD probabilities (`` `1 / (1 + e^(-a * (theta - b)))` ``) use the same Baker Logistic metric as `diagnostic_engine.py` and the 4 Director anchor tiers (`0.65 / 1.20 / 1.55 / 1.85`).
 - **Verification**: Added discrimination slope/selection assertions in [`ZpdQuestionSelectorTests.cs`](../V-Eval-Practice_Service.Tests/Adaptive/ZpdQuestionSelectorTests.cs) and payload forwarding assertion in [`DiagnosticRapidGuessTests.cs`](../V-Eval-Practice_Service.Tests/Features/DiagnosticSubmissions/DiagnosticRapidGuessTests.cs); `dotnet test --no-restore --nologo` passed **108/108** tests (`0` failed, `0` skipped) and isolated `V-Eval-Practice_Service.API` build succeeded with **0 Error(s)**.
+
+---
+
+## [13/12/2026] - Role-Segregated AI Tutor Moderation RBAC & Student Approved-Correction Retrieval
+
+- **Role Separation (`ApiControllerBase.cs`, `AiTutorController.cs`, `AiTutorWorkflowService.cs`)**:
+  - Extended `CallerContext` with `IsManagerOnly` and `IsDirectorOrAdmin` so **Academic Managers** operate strictly in review-only mode (scoped to `PENDING_MANAGER_REVIEW`, `APPROVED_BY_MANAGER`, `REJECTED_RETURN_TO_TEACHER` items and blocked with `403` from direct Knowledge Graph mutations `/override-exemplar`, `/add-trap`, `/resolve`), while **Academic Directors** retain full supervision and direct intervention access.
+  - Enforced class-ownership validation (`VerifyTeacherInteractionAccessAsync`) on `POST /api/practice/ai-tutor/interactions/{interactionId}/teacher-handle` so teachers can only edit reports from students enrolled in their assigned classes, and prevented premature truncation prior to class filtering.
+  - Enforced non-empty `managerNotes` (`>= 3` characters) when `decision == "REJECTED"`.
+- **Student Self-History Endpoint (`IAiTutorClient.cs`, `AiTutorClient.cs`)**:
+  - Added `GET /api/practice/ai-tutor/my-interactions` bound strictly to caller `X-User-Id` to return the student's own AI interactions including approved teacher corrections.
+- **Verification**: Added 3 workflow/RBAC unit tests in [`AiTutorWorkflowTests.cs`](../V-Eval-Practice_Service.Tests/Features/AiTutor/AiTutorWorkflowTests.cs); `dotnet test` passed **111/111** (`0` failed, `0` skipped), and isolated `V-Eval-Practice_Service.API` build succeeded with **0 Error(s)** (`9/9` `AiTutorWorkflowTests` passed).

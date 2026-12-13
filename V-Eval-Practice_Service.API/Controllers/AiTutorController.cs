@@ -259,6 +259,33 @@ public class AiTutorController : ApiControllerBase
     }
 
     /// <summary>
+    /// Học sinh xem lại lịch sử tương tác Gia sư AI của chính mình (bao gồm nội dung chỉnh sửa đã được Giảng viên &amp; Academic Manager duyệt).
+    /// </summary>
+    [HttpGet("my-interactions")]
+    [ProducesResponseType(typeof(IReadOnlyList<TutorInteractionItemDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> GetMyInteractionsAsync(
+        [FromQuery] int limit = 50,
+        [FromQuery] int offset = 0,
+        CancellationToken cancellationToken = default)
+    {
+        var studentId = ResolveUserId(null);
+        if (studentId == Guid.Empty)
+        {
+            return Unauthorized(new { error = "Không tìm thấy định danh học sinh (X-User-Id)." });
+        }
+
+        var items = await AiTutorWorkflowService.GetStudentInteractionsAsync(
+            _aiTutorClient,
+            studentId,
+            Math.Clamp(limit, 1, 200),
+            Math.Max(0, offset),
+            cancellationToken);
+
+        return Ok(items);
+    }
+
+    /// <summary>
     /// Truy vấn danh sách lịch sử tương tác Socratic Tutor phục vụ Giáo viên, Quản lý và Giám đốc kiểm duyệt.
     /// Tự động làm giàu tên học sinh thật (Identity gRPC) và thông tin lớp/cơ sở (ClassEnrollments).
     /// </summary>
@@ -280,19 +307,27 @@ public class AiTutorController : ApiControllerBase
             });
         }
 
-        // Giáo viên chỉ được phép xem tương tác đã bị học sinh báo cáo thuộc lớp mình phụ trách
-        var effectiveReportedOnly = caller.IsTeacherOnly || reportedOnly;
+        // Giáo viên chỉ xem tương tác đã bị học sinh thuộc lớp phụ trách báo cáo;
+        // Academic Manager chỉ xem các đề xuất từ Giảng viên (chờ duyệt / đã duyệt / đã trả lại).
+        var effectiveReportedOnly = caller.IsTeacherOnly || caller.IsManagerOnly || reportedOnly;
+        var fetchLimit = (caller.IsTeacherOnly || caller.IsManagerOnly) ? Math.Max(limit, 250) : limit;
         var enriched = await AiTutorWorkflowService.GetEnrichedInteractionsAsync(
             _aiTutorClient,
             _identityGrpcClient,
             _classEnrollmentRepository,
             effectiveReportedOnly,
-            limit,
+            fetchLimit,
             offset,
             caller.IsTeacherOnly,
             caller.UserId,
             _logger,
-            cancellationToken);
+            cancellationToken,
+            caller.IsManagerOnly);
+
+        if ((caller.IsTeacherOnly || caller.IsManagerOnly) && limit > 0 && enriched.Count > limit)
+        {
+            return Ok(enriched.Take(limit).ToList());
+        }
 
         return Ok(enriched);
     }
@@ -310,9 +345,23 @@ public class AiTutorController : ApiControllerBase
         CancellationToken cancellationToken)
     {
         var caller = ResolveCallerContext(request.TeacherId);
-        if (caller.IsStudentOnly || caller.IsParent)
+        if (!caller.IsTeacherOnly && !caller.IsDirectorOrAdmin)
         {
-            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Chỉ Giáo viên hoặc Cán bộ chuyên môn mới được xử lý báo cáo AI." });
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Chỉ Giảng viên phụ trách (hoặc Giám đốc chuyên môn) mới được chỉnh sửa và gửi đề xuất xử lý AI." });
+        }
+
+        if (caller.IsTeacherOnly && caller.UserId != Guid.Empty)
+        {
+            var canAccess = await AiTutorWorkflowService.VerifyTeacherInteractionAccessAsync(
+                _aiTutorClient,
+                _classEnrollmentRepository,
+                caller.UserId,
+                interactionId,
+                cancellationToken);
+            if (!canAccess)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { error = "Bạn chỉ được phép xem và chỉnh sửa đoạn chat báo lỗi của học sinh thuộc lớp mình phụ trách." });
+            }
         }
 
         var callerName = ResolveCallerDisplayName(request.TeacherName, caller.IsTeacherOnly ? "Giảng viên phụ trách" : "Cán bộ học vụ");
@@ -373,7 +422,7 @@ public class AiTutorController : ApiControllerBase
 
         if (!isValidDecision)
         {
-            return BadRequest(new { error = "Quyết định duyệt phải là APPROVED hoặc REJECTED." });
+            return BadRequest(new { error = "Quyết định duyệt phải là APPROVED hoặc REJECTED (khi trả lại cần nhập lý do tối thiểu 3 ký tự)." });
         }
 
         if (result == null)
@@ -397,9 +446,9 @@ public class AiTutorController : ApiControllerBase
         CancellationToken cancellationToken)
     {
         var caller = ResolveCallerContext(request.ReviewerId);
-        if (!caller.HasElevatedRole)
+        if (!caller.IsDirectorOrAdmin)
         {
-            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Chỉ Quản lý đào tạo hoặc Giám đốc mới có quyền đóng trực tiếp báo cáo AI." });
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Academic Manager chỉ thực hiện xét duyệt đề xuất từ Giảng viên; chỉ Giám đốc học thuật mới có quyền đóng trực tiếp." });
         }
 
         var callerName = ResolveCallerDisplayName(request.ReviewerName, "Quản lý học vụ");
@@ -434,11 +483,11 @@ public class AiTutorController : ApiControllerBase
         CancellationToken cancellationToken)
     {
         var caller = ResolveCallerContext();
-        if (!caller.HasElevatedRole)
+        if (!caller.IsDirectorOrAdmin)
         {
             return StatusCode(StatusCodes.Status403Forbidden, new
             {
-                error = "Chỉ Quản lý đào tạo hoặc Giám đốc mới có quyền cập nhật trực tiếp Lời giải mẫu vào Knowledge Graph."
+                error = "Academic Manager chỉ xét duyệt bản đề xuất của Giảng viên; chỉ Giám đốc học thuật mới có quyền cập nhật trực tiếp Knowledge Graph."
             });
         }
 
@@ -479,11 +528,11 @@ public class AiTutorController : ApiControllerBase
         CancellationToken cancellationToken)
     {
         var caller = ResolveCallerContext();
-        if (!caller.HasElevatedRole)
+        if (!caller.IsDirectorOrAdmin)
         {
             return StatusCode(StatusCodes.Status403Forbidden, new
             {
-                error = "Chỉ Quản lý đào tạo hoặc Giám đốc mới có quyền bổ sung trực tiếp Bẫy tư duy vào Knowledge Graph."
+                error = "Academic Manager chỉ xét duyệt bản đề xuất của Giảng viên; chỉ Giám đốc học thuật mới có quyền bổ sung trực tiếp Bẫy tư duy vào Knowledge Graph."
             });
         }
 

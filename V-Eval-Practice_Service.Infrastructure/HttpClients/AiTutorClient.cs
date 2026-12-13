@@ -452,6 +452,26 @@ public class AiTutorClient : IAiTutorClient
         CancellationToken cancellationToken = default)
     {
         string endpoint = $"{_serviceUrl}/api/v1/socratic/interactions?reported_only={reportedOnly.ToString().ToLower()}&limit={limit}&offset={offset}";
+        return await FetchInteractionListAsync(endpoint, cancellationToken);
+    }
+
+    /// <summary>
+    /// Lấy danh sách tương tác Socratic Tutor của chính một học sinh (bao gồm bản chỉnh sửa đã được duyệt).
+    /// </summary>
+    public Task<IReadOnlyList<TutorInteractionItemDto>> GetStudentInteractionsAsync(
+        Guid studentId,
+        int limit = 50,
+        int offset = 0,
+        CancellationToken cancellationToken = default)
+    {
+        string endpoint = $"{_serviceUrl}/api/v1/socratic/interactions?reported_only=false&student_id={studentId}&limit={limit}&offset={offset}";
+        return FetchInteractionListAsync(endpoint, cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<TutorInteractionItemDto>> FetchInteractionListAsync(
+        string endpoint,
+        CancellationToken cancellationToken)
+    {
         _logger.LogInformation("Truy vấn danh sách tương tác Socratic Tutor từ {Endpoint}", endpoint);
 
         try
