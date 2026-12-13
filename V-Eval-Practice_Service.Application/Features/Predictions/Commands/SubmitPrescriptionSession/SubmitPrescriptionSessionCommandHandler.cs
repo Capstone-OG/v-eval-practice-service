@@ -106,13 +106,9 @@ public class SubmitPrescriptionSessionCommandHandler : IRequestHandler<SubmitPre
             }
             else
             {
-                // Fallback chỉ kích hoạt khi câu hỏi biến thể được sinh tạm thời nội bộ do gián đoạn mạng
-                correctOption = "A";
-                if (selected == "A")
-                {
-                    correctCount++;
-                    isCorrect = true;
-                }
+                _logger.LogWarning(
+                    "[Flow 6] Không tìm thấy QuestionDetail {QuestionId} trong Content Service khi chấm phiên bù điểm.",
+                    answer.QuestionId);
             }
 
             questionResults.Add(new PrescriptionQuestionResultDto

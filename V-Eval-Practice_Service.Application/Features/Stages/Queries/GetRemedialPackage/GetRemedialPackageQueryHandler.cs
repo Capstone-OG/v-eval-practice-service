@@ -134,14 +134,16 @@ public class GetRemedialPackageQueryHandler : IRequestHandler<GetRemedialPackage
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Không thể kết nối Content Service qua gRPC để lấy câu hỏi cứu trợ. Sử dụng câu hỏi cứu trợ fallback.");
+                _logger.LogWarning(ex, "Không thể kết nối Content Service qua gRPC để lấy câu hỏi cứu trợ.");
             }
         }
 
-        // 3. Cơ chế Fallback an toàn nếu Ngân hàng đề tạm ngắt kết nối: Cấp bộ câu hỏi biến thể xoay vòng theo đợt
         if (remedialQuestions.Count == 0)
         {
-            remedialQuestions.AddRange(GetDefaultRemedialQuestions(skillId, skillName, remedialAttemptCount));
+            return Result<RemedialPackageResponseDto>.Failure(
+                Error.NotFound(
+                    "Remedial.QuestionsUnavailable",
+                    $"Ngân hàng câu hỏi hiện chưa có câu hỏi củng cố cho chuyên đề '{skillName}'."));
         }
 
         // 4. Sinh tóm tắt lý thuyết & phương pháp động theo đúng Dạng bài/Kỹ năng
@@ -166,157 +168,5 @@ public class GetRemedialPackageQueryHandler : IRequestHandler<GetRemedialPackage
         );
 
         return Result<RemedialPackageResponseDto>.Success(response);
-    }
-
-    /// <summary>
-    /// Bộ câu hỏi cứu trợ Fallback đa dạng theo từng đợt thử (Đợt 1 -> Đợt 2 -> Đợt 3) để tránh học vẹt
-    /// </summary>
-    private static List<RemedialQuestionDto> GetDefaultRemedialQuestions(Guid skillId, string skillName, int attemptIndex)
-    {
-        int setIndex = attemptIndex % 3;
-
-        return setIndex switch
-        {
-            // BỘ ĐỀ BIẾN THỂ ĐỢT 1
-            0 => new List<RemedialQuestionDto>
-            {
-                new(
-                    Guid.Parse("11111111-0000-0000-0000-000000000001"),
-                    1,
-                    $"[Đợt 1] Câu hỏi củng cố 1: Khái niệm cơ bản và định nghĩa nền tảng của dạng bài '{skillName}' là gì?",
-                    new List<RemedialOptionDto>
-                    {
-                        new("A", "Định nghĩa và tính chất cốt lõi của dạng bài"),
-                        new("B", "Phương pháp mở rộng nâng cao"),
-                        new("C", "Trường hợp ngoại lệ đặc biệt"),
-                        new("D", "Dạng biến thể phức tạp")
-                    },
-                    DifficultyB: -1.2,
-                    CognitiveLevel: "Nhận biết cơ bản"
-                ),
-                new(
-                    Guid.Parse("11111111-0000-0000-0000-000000000002"),
-                    2,
-                    $"[Đợt 1] Câu hỏi củng cố 2: Bước đầu tiên quan trọng nhất khi giải quyết dạng bài '{skillName}' là:",
-                    new List<RemedialOptionDto>
-                    {
-                        new("A", "Xác định rõ giả thiết, yêu cầu và điều kiện bài toán"),
-                        new("B", "Tính toán ngay lập tức không cần kiểm tra điều kiện"),
-                        new("C", "Đoán mò phương án có giá trị lớn nhất"),
-                        new("D", "Bỏ qua các bước biến đổi trung gian")
-                    },
-                    DifficultyB: -0.8,
-                    CognitiveLevel: "Thông hiểu nền tảng"
-                ),
-                new(
-                    Guid.Parse("11111111-0000-0000-0000-000000000003"),
-                    3,
-                    $"[Đợt 1] Câu hỏi củng cố 3: Khi đối chiếu kết quả trong chuyên đề '{skillName}', học sinh cần lưu ý điều gì?",
-                    new List<RemedialOptionDto>
-                    {
-                        new("A", "Kiểm tra tính hợp lý của kết quả so với điều kiện xác định ban đầu"),
-                        new("B", "Chỉ chọn đáp án đầu tiên tìm thấy"),
-                        new("C", "Không cần xem lại đơn vị đo lường và dấu biểu thức"),
-                        new("D", "Bỏ qua bước so sánh giả thiết")
-                    },
-                    DifficultyB: -0.5,
-                    CognitiveLevel: "Thông hiểu nền tảng"
-                )
-            },
-
-            // BỘ ĐỀ BIẾN THỂ ĐỢT 2 (KHI LÀM SAI ĐỢT 1 - ĐỀ HOÀN TOÀN MỚI, ĐÁP ÁN B, C, D)
-            1 => new List<RemedialQuestionDto>
-            {
-                new(
-                    Guid.Parse("22222222-0000-0000-0000-000000000001"),
-                    1,
-                    $"[Đợt 2 - Biến thể] Câu hỏi củng cố 1: Để nhận diện dấu hiệu áp dụng phương pháp trong dạng bài '{skillName}', ta cần quan sát đặc điểm nào?",
-                    new List<RemedialOptionDto>
-                    {
-                        new("A", "Dấu hiệu hình thức bề ngoài không liên quan"),
-                        new("B", "Cấu trúc giả thiết và mối quan hệ giữa các đại lượng đã cho"),
-                        new("C", "Phương án có chứa số lớn nhất"),
-                        new("D", "Số lượng chữ số trong câu hỏi")
-                    },
-                    DifficultyB: -1.1,
-                    CognitiveLevel: "Nhận biết cơ bản"
-                ),
-                new(
-                    Guid.Parse("22222222-0000-0000-0000-000000000002"),
-                    2,
-                    $"[Đợt 2 - Biến thể] Câu hỏi củng cố 2: Lỗi sai phổ biến học sinh hay mắc phải khi làm bài '{skillName}' là gì?",
-                    new List<RemedialOptionDto>
-                    {
-                        new("A", "Trình bày quá chi tiết từng bước"),
-                        new("B", "Đọc kỹ đề và vẽ sơ đồ tóm tắt"),
-                        new("C", "Quên kiểm tra điều kiện xác định và áp dụng sai công thức biến đổi"),
-                        new("D", "Thử lại kết quả bằng giá trị cụ thể")
-                    },
-                    DifficultyB: -0.7,
-                    CognitiveLevel: "Thông hiểu nền tảng"
-                ),
-                new(
-                    Guid.Parse("22222222-0000-0000-0000-000000000003"),
-                    3,
-                    $"[Đợt 2 - Biến thể] Câu hỏi củng cố 3: Sau khi tìm ra kết quả trung gian, thao tác nào dưới đây giúp bảo đảm tính chính xác tuyệt đối?",
-                    new List<RemedialOptionDto>
-                    {
-                        new("A", "Chọn ngay đáp án mà không đối chiếu lại yêu cầu bài toán"),
-                        new("B", "Loại trừ ngay các phương án có chứa phân số"),
-                        new("C", "Bỏ qua giả thiết phụ đã cho trong đề"),
-                        new("D", "Thay thế ngược lại vào biểu thức ban đầu để kiểm chứng tính đúng đắn của nghiệm")
-                    },
-                    DifficultyB: -0.4,
-                    CognitiveLevel: "Thông hiểu nền tảng"
-                )
-            },
-
-            // BỘ ĐỀ BIẾN THỂ ĐỢT 3 (KHI LÀM SAI ĐỢT 2 - ĐỀ HOÀN TOÀN MỚI, ĐÁP ÁN C, B, A)
-            _ => new List<RemedialQuestionDto>
-            {
-                new(
-                    Guid.Parse("33333333-0000-0000-0000-000000000001"),
-                    1,
-                    $"[Đợt 3 - Biến thể] Câu hỏi củng cố 1: Bước chuẩn hóa quan trọng nhất trước khi áp dụng công thức của '{skillName}' là:",
-                    new List<RemedialOptionDto>
-                    {
-                        new("A", "Bỏ qua mọi phép biến đổi tương đương"),
-                        new("B", "Đoán trước kết quả mà không cần lập luận"),
-                        new("C", "Đưa bài toán về dạng thức chuẩn tắc quen thuộc và đồng nhất biến số"),
-                        new("D", "Chọn phương án ngẫu nhiên")
-                    },
-                    DifficultyB: -1.0,
-                    CognitiveLevel: "Nhận biết cơ bản"
-                ),
-                new(
-                    Guid.Parse("33333333-0000-0000-0000-000000000002"),
-                    2,
-                    $"[Đợt 3 - Biến thể] Câu hỏi củng cố 2: Chiến lược nào giúp loại bỏ nhanh các phương án gây nhiễu trong dạng bài '{skillName}'?",
-                    new List<RemedialOptionDto>
-                    {
-                        new("A", "Luôn chọn phương án dài nhất"),
-                        new("B", "Đánh giá tính chẵn lẻ, miền giá trị hoặc xét trường hợp biên đặc biệt"),
-                        new("C", "Chỉ chọn phương án không chứa dấu trừ"),
-                        new("D", "Loại bỏ ngẫu nhiên 2 phương án đầu tiên")
-                    },
-                    DifficultyB: -0.6,
-                    CognitiveLevel: "Thông hiểu nền tảng"
-                ),
-                new(
-                    Guid.Parse("33333333-0000-0000-0000-000000000003"),
-                    3,
-                    $"[Đợt 3 - Biến thể] Câu hỏi củng cố 3: Bài học kinh nghiệm cốt lõi để không bao giờ mất điểm ở dạng bài '{skillName}' là gì?",
-                    new List<RemedialOptionDto>
-                    {
-                        new("A", "Rèn luyện tính cẩn thận, nắm chắc bản chất lý thuyết và kiểm tra điều kiện nghiệm"),
-                        new("B", "Làm thật nhanh để dành thời gian cho câu khác mà không cần kiểm tra"),
-                        new("C", "Học vẹt đáp án trắc nghiệm của các đề trước"),
-                        new("D", "Chỉ làm bài khi có máy tính cầm tay hỗ trợ")
-                    },
-                    DifficultyB: -0.4,
-                    CognitiveLevel: "Thông hiểu nền tảng"
-                )
-            }
-        };
     }
 }

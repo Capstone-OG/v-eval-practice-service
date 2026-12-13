@@ -49,7 +49,6 @@ public class TuitionQuoteService : ITuitionQuoteService
         Guid courseId,
         CancellationToken ct = default)
     {
-        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
 
         var course = await _context.Courses.AsNoTracking()
             .FirstOrDefaultAsync(c => c.CourseId == courseId && c.IsActive, ct);
@@ -112,7 +111,6 @@ public class TuitionQuoteService : ITuitionQuoteService
         Guid? campusId = null,
         CancellationToken ct = default)
     {
-        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
 
         var query = _context.Courses.AsNoTracking().Where(c => c.IsActive);
         if (campusId.HasValue && campusId.Value != Guid.Empty)
@@ -178,7 +176,6 @@ public class TuitionQuoteService : ITuitionQuoteService
         Guid courseId,
         CancellationToken ct = default)
     {
-        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
 
         var course = await _context.Courses.AsNoTracking().FirstOrDefaultAsync(c => c.CourseId == courseId, ct);
         decimal maxProgressPct = course?.MaxEnrollmentProgressPct > 0
@@ -277,7 +274,6 @@ public class TuitionQuoteService : ITuitionQuoteService
     public async Task SyncStudentTargetScoreAsync(Guid studentId, int targetScore, CancellationToken ct = default)
     {
         if (targetScore < 400 || targetScore > 1200) return;
-        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
 
         var roadmaps = await _context.LearningRoadmaps
             .Where(r => r.StudentId == studentId && (r.Status == "ACTIVE" || r.Status == "DRAFT_PENDING_TEACHER"))
