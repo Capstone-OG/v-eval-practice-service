@@ -20,7 +20,6 @@ public class SystemAlertRepository : ISystemAlertRepository
 
     public async Task<SystemAlert?> GetByIdAsync(Guid alertId, CancellationToken ct = default)
     {
-        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
         return await _context.SystemAlerts
             .FirstOrDefaultAsync(a => a.AlertId == alertId, ct);
     }
@@ -31,7 +30,6 @@ public class SystemAlertRepository : ISystemAlertRepository
         string? alertType = null,
         CancellationToken ct = default)
     {
-        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
         var query = _context.SystemAlerts.Where(a => a.StudentId == studentId);
         if (unreadOnly == true)
         {
@@ -56,7 +54,6 @@ public class SystemAlertRepository : ISystemAlertRepository
         bool? isResolved = false,
         CancellationToken ct = default)
     {
-        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
         var studentIds = await _context.ClassEnrollments
             .Where(ce => ce.ClassId == classId)
             .Select(ce => ce.StudentId)
@@ -92,7 +89,6 @@ public class SystemAlertRepository : ISystemAlertRepository
         bool? isResolved = false,
         CancellationToken ct = default)
     {
-        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
         var query = _context.SystemAlerts.AsQueryable();
 
         if (isResolved == true)

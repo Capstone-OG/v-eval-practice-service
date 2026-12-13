@@ -23,7 +23,6 @@ public class ClassGroupRepository : IClassGroupRepository
 
     public async Task<IReadOnlyList<ClassGroup>> GetGroupsByClassIdAsync(Guid classId, CancellationToken ct = default)
     {
-        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
         return await _context.ClassGroups
             .Include(g => g.Members)
             .Where(g => g.ClassId == classId)
@@ -33,7 +32,6 @@ public class ClassGroupRepository : IClassGroupRepository
 
     public async Task<IReadOnlyList<ClassGroup>> GetAssignedGroupsByStudentIdAsync(Guid studentId, CancellationToken ct = default)
     {
-        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
         return await _context.ClassGroupMembers
             .AsNoTracking()
             .Include(m => m.Group)
@@ -48,7 +46,6 @@ public class ClassGroupRepository : IClassGroupRepository
 
     public async Task<ClassGroup?> GetGroupByIdAsync(Guid groupId, CancellationToken ct = default)
     {
-        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
         return await _context.ClassGroups
             .Include(g => g.Members)
             .FirstOrDefaultAsync(g => g.GroupId == groupId, ct);
@@ -56,7 +53,6 @@ public class ClassGroupRepository : IClassGroupRepository
 
     public async Task CreateGroupsAsync(IEnumerable<ClassGroup> groups, CancellationToken ct = default)
     {
-        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
         await _context.ClassGroups.AddRangeAsync(groups, ct);
         await _context.SaveChangesAsync(ct);
     }
@@ -101,7 +97,6 @@ public class ClassGroupRepository : IClassGroupRepository
         Guid targetGroupId,
         CancellationToken ct = default)
     {
-        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
 
         bool targetGroupExists = await _context.ClassGroups
             .AnyAsync(g => g.ClassId == classId && g.GroupId == targetGroupId, ct);
@@ -128,7 +123,6 @@ public class ClassGroupRepository : IClassGroupRepository
         string remedialScheduleJson,
         CancellationToken ct = default)
     {
-        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
 
         var group = await _context.ClassGroups.FirstOrDefaultAsync(g => g.GroupId == groupId, ct);
         if (group == null) return false;
@@ -144,7 +138,6 @@ public class ClassGroupRepository : IClassGroupRepository
         Guid? classId = null,
         CancellationToken ct = default)
     {
-        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
 
         var query = _context.ClassGroups
             .AsNoTracking()
@@ -168,7 +161,6 @@ public class ClassGroupRepository : IClassGroupRepository
         Guid studentId,
         CancellationToken ct = default)
     {
-        await PracticeFlow2SchemaEnsurer.EnsureInitializedAsync(_context, ct);
 
         return await _context.ClassGroupMembers
             .AsNoTracking()

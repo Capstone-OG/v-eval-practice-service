@@ -22,7 +22,6 @@ public class SubmitMockExamCommandHandler : IRequestHandler<SubmitMockExamComman
     private readonly Application.Common.Interfaces.Services.IClassHeatmapAggregatorService _aggregatorService;
     private readonly IClassEnrollmentRepository _classEnrollmentRepository;
     private readonly ILogger<SubmitMockExamCommandHandler> _logger;
-    private readonly Application.Common.Interfaces.Services.IClassPromotionService? _classPromotionService;
     private readonly ISender? _mediator;
 
     public SubmitMockExamCommandHandler(
@@ -33,7 +32,6 @@ public class SubmitMockExamCommandHandler : IRequestHandler<SubmitMockExamComman
         Application.Common.Interfaces.Services.IClassHeatmapAggregatorService aggregatorService,
         IClassEnrollmentRepository classEnrollmentRepository,
         ILogger<SubmitMockExamCommandHandler> logger,
-        Application.Common.Interfaces.Services.IClassPromotionService? classPromotionService = null,
         ISender? mediator = null)
     {
         _mockExamRepository = mockExamRepository;
@@ -43,7 +41,6 @@ public class SubmitMockExamCommandHandler : IRequestHandler<SubmitMockExamComman
         _aggregatorService = aggregatorService;
         _classEnrollmentRepository = classEnrollmentRepository;
         _logger = logger;
-        _classPromotionService = classPromotionService;
         _mediator = mediator;
     }
 
@@ -313,20 +310,7 @@ public class SubmitMockExamCommandHandler : IRequestHandler<SubmitMockExamComman
             _logger.LogWarning(ex, "[Flow 5] Lỗi khi cập nhật activity hoặc heatmap write-through sau khi thi thử cho học sinh {StudentId}", submission.StudentId);
         }
 
-        // 8. K-Means Progression (> 80%): Tự động kiểm tra và đề xuất chuyển lên nhóm/lớp Nâng cao sau test định kỳ
-        if (!isFlagged && _classPromotionService != null)
-        {
-            try
-            {
-                await _classPromotionService.EvaluateAndCreatePromotionAsync(submission.StudentId, submission.SubmissionId, cancellationToken);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "[Flow 2] Không thể đánh giá đề xuất nâng nhóm sau khi nộp bài {SubmissionId}", submission.SubmissionId);
-            }
-        }
-
-        // 9. Tự động tính lại dự báo 95% SEM & Toa bù điểm Knapsack ROI (Core Flow 6)
+        // 8. Tự động tính lại dự báo 95% SEM & Toa bù điểm Knapsack ROI (Core Flow 6)
         if (!isFlagged && _mediator != null)
         {
             try
