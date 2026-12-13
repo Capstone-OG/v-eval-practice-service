@@ -27,6 +27,7 @@ public class GetMyRoadmapQueryHandler : IRequestHandler<GetMyRoadmapQuery, Resul
     private readonly ILearningRoadmapRepository _roadmapRepository;
     private readonly IStageProgressRepository _stageProgressRepository;
     private readonly IClassHeatmapRepository _heatmapRepository;
+    private readonly ILearningProfileRepository? _learningProfileRepository;
     private readonly IContentGrpcClient _contentGrpcClient;
     private readonly IIdentityGrpcClient? _identityGrpcClient;
     private readonly ILogger<GetMyRoadmapQueryHandler> _logger;
@@ -37,13 +38,15 @@ public class GetMyRoadmapQueryHandler : IRequestHandler<GetMyRoadmapQuery, Resul
         IClassHeatmapRepository heatmapRepository,
         IContentGrpcClient contentGrpcClient,
         ILogger<GetMyRoadmapQueryHandler> logger,
-        IIdentityGrpcClient? identityGrpcClient = null)
+        IIdentityGrpcClient? identityGrpcClient = null,
+        ILearningProfileRepository? learningProfileRepository = null)
     {
         _roadmapRepository = roadmapRepository;
         _stageProgressRepository = stageProgressRepository;
         _heatmapRepository = heatmapRepository;
         _contentGrpcClient = contentGrpcClient;
         _identityGrpcClient = identityGrpcClient;
+        _learningProfileRepository = learningProfileRepository;
         _logger = logger;
     }
 
@@ -104,15 +107,84 @@ public class GetMyRoadmapQueryHandler : IRequestHandler<GetMyRoadmapQuery, Resul
             .GroupBy(h => h.SkillId)
             .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.UpdatedAt).First());
 
+        var profileBySkillId = new Dictionary<Guid, LearningProfile>();
+        if (_learningProfileRepository != null)
+        {
+            var profiles = await _learningProfileRepository.GetByStudentIdAsync(request.StudentId, ct);
+            profileBySkillId = profiles
+                .GroupBy(p => p.SkillId)
+                .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.LastUpdated).First());
+        }
+
+        // Đồng bộ các kỹ năng nền tảng học sinh đã học đạt >= 85% trong LearningProfiles nhưng chưa có RoadmapNode
+        if (profileBySkillId.Count > 0 && skillMap.Count > 0)
+        {
+            var existingSkillSet = roadmap.Nodes.Select(n => n.SkillId).ToHashSet();
+            int maxStep = roadmap.Nodes.Count > 0 ? roadmap.Nodes.Max(n => n.StepOrder) : 0;
+            bool addedCompletedNodes = false;
+            var now = DateTime.UtcNow;
+
+            foreach (var (skId, lp) in profileBySkillId)
+            {
+                if (lp.MasteryScore < 0.85 || existingSkillSet.Contains(skId)) continue;
+                if (!skillMap.TryGetValue(skId, out var skMeta)) continue;
+                if (!string.IsNullOrWhiteSpace(skMeta.Level) &&
+                    !string.Equals(skMeta.Level, "PATTERN", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var syncedNode = new RoadmapNode
+                {
+                    NodeId = Guid.NewGuid(),
+                    RoadmapId = roadmap.RoadmapId,
+                    SkillId = skId,
+                    StepOrder = ++maxStep,
+                    MaterialId = skMeta.MaterialId,
+                    Status = "COMPLETED",
+                    IsPruned = false,
+                    UnlockedAt = lp.LastUpdated != default ? lp.LastUpdated : now,
+                    CompletedAt = lp.LastUpdated != default ? lp.LastUpdated : now,
+                    QuizScore = Math.Round(lp.MasteryScore * 10.0, 2),
+                    IsQuizPassed = true,
+                    SourceType = "CURRICULUM"
+                };
+                roadmap.Nodes.Add(syncedNode);
+                await _roadmapRepository.AddNodeAsync(syncedNode, ct);
+                existingSkillSet.Add(skId);
+                addedCompletedNodes = true;
+            }
+
+            if (addedCompletedNodes)
+            {
+                try
+                {
+                    roadmap.CompletedMilestones = roadmap.Nodes.Count(n => n.Status == "COMPLETED");
+                    roadmap.UpdatedAt = now;
+                    await _roadmapRepository.SaveChangesAsync(ct);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Không thể đồng bộ các kỹ năng đã hoàn thành từ LearningProfiles vào Roadmap {RoadmapId}.", roadmap.RoadmapId);
+                }
+            }
+        }
+
         var evaluatedEntries = roadmap.Nodes
             .Select(n =>
             {
                 skillMap.TryGetValue(n.SkillId, out var skillInfo);
                 progressByNodeId.TryGetValue(n.NodeId, out var stageProg);
                 heatmapBySkillId.TryGetValue(n.SkillId, out var heatmapCell);
+                profileBySkillId.TryGetValue(n.SkillId, out var profileCell);
 
-                bool isCompleted = string.Equals(n.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(stageProg?.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase);
+                double profileMastery = profileCell?.MasteryScore ?? 0.0;
+                bool isSkippedByTeacher = string.Equals(n.Status, "SKIPPED_PRUNED", StringComparison.OrdinalIgnoreCase);
+
+                bool isCompleted = !isSkippedByTeacher && (
+                    string.Equals(n.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(stageProg?.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase)
+                    || profileMastery >= 0.85);
 
                 bool hasActivePlarAssessment = stageProg != null && (
                     string.Equals(stageProg.CurrentStep, "LEARN", StringComparison.OrdinalIgnoreCase)
@@ -120,27 +192,34 @@ public class GetMyRoadmapQueryHandler : IRequestHandler<GetMyRoadmapQuery, Resul
                     || string.Equals(stageProg.CurrentStep, "REFLECT", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(stageProg.Status, "REMEDIAL_REQUIRED", StringComparison.OrdinalIgnoreCase));
 
+                bool isBoostedOrRemedial = n.IsPrescriptionBoost
+                    || string.Equals(n.SourceType, "PRESCRIPTION", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(n.SourceType, "REMEDIAL", StringComparison.OrdinalIgnoreCase);
+
                 string assessmentStatus;
                 double masteryPlt;
 
                 if (isCompleted)
                 {
                     assessmentStatus = "COMPLETED";
-                    masteryPlt = stageProg?.BktMasteryPlt ?? heatmapCell?.PltValue ?? 0.90;
+                    masteryPlt = Math.Max(
+                        Math.Max(stageProg?.BktMasteryPlt ?? 0.0, heatmapCell?.PltValue ?? 0.0),
+                        profileMastery >= 0.85 ? profileMastery : 0.90);
                 }
-                else if (n.IsPrescriptionBoost || string.Equals(n.SourceType, "PRESCRIPTION", StringComparison.OrdinalIgnoreCase))
+                else if (isBoostedOrRemedial)
                 {
-                    // Chặng được bổ sung/ưu tiên từ Toa bù điểm luôn nằm trong nhóm Ưu tiên (WEAK) cho tới khi hoàn thành P-L-A-R
-                    masteryPlt = Math.Max(stageProg?.BktMasteryPlt ?? 0.0, heatmapCell?.PltValue ?? 0.0);
+                    // Chặng được bổ sung/ưu tiên từ Toa bù điểm hoặc Chặng bổ sung BR-03 luôn nằm trong nhóm Ưu tiên (WEAK) cho tới khi hoàn thành P-L-A-R
+                    masteryPlt = Math.Max(Math.Max(stageProg?.BktMasteryPlt ?? 0.0, heatmapCell?.PltValue ?? 0.0), profileMastery);
                     assessmentStatus = "WEAK";
                 }
-                else if (heatmapCell != null)
+                else if (heatmapCell != null || profileCell != null)
                 {
                     // Đã được kiểm tra trực tiếp (qua bài Diagnostic đầu vào, các bài Test/Thi thử làm về sau, hoặc Quick Check/Apply)
+                    double measured = Math.Max(heatmapCell?.PltValue ?? 0.0, profileMastery);
                     masteryPlt = hasActivePlarAssessment
-                        ? Math.Max(stageProg!.BktMasteryPlt, heatmapCell.PltValue)
-                        : heatmapCell.PltValue;
-                    assessmentStatus = masteryPlt >= 0.70 ? "MASTERED" : "WEAK";
+                        ? Math.Max(stageProg!.BktMasteryPlt, measured)
+                        : measured;
+                    assessmentStatus = masteryPlt >= 0.70 ? "MASTERED" : (masteryPlt > 0 ? "WEAK" : "UNASSESSED");
                 }
                 else if (hasActivePlarAssessment)
                 {

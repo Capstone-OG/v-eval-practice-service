@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -101,9 +103,23 @@ public class StagesController : ApiControllerBase
     [ProducesResponseType(typeof(Result<NextQuestionResponseDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(Result<NextQuestionResponseDto>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(Result<NextQuestionResponseDto>), StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> GetNextQuestion([FromRoute] Guid stageProgressId)
+    public async Task<IActionResult> GetNextQuestion(
+        [FromRoute] Guid stageProgressId,
+        [FromQuery] string? excludeQuestionIds = null,
+        [FromQuery] bool allowPracticeMore = false)
     {
-        var query = new GetNextQuestionQuery(stageProgressId);
+        List<Guid>? parsedExcluded = null;
+        if (!string.IsNullOrWhiteSpace(excludeQuestionIds))
+        {
+            parsedExcluded = excludeQuestionIds
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(raw => Guid.TryParse(raw, out var g) ? g : Guid.Empty)
+                .Where(g => g != Guid.Empty)
+                .Distinct()
+                .ToList();
+        }
+
+        var query = new GetNextQuestionQuery(stageProgressId, parsedExcluded, allowPracticeMore);
         var result = await Mediator.Send(query);
         return HandleResult(result);
     }

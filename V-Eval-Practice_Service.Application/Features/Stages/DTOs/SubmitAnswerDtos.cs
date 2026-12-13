@@ -27,5 +27,8 @@ public record SubmitAnswerResponseDto(
     bool IsRemedialTriggered,
     string FeedbackMessage,
     string NextAction,
-    string Explanation = ""
+    string Explanation = "",
+    Guid? RemedialNodeId = null,
+    Guid? RemedialSkillId = null,
+    string? RemedialSkillName = null
 );

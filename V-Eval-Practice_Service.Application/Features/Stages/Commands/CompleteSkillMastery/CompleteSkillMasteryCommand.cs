@@ -37,6 +37,7 @@ public class CompleteSkillMasteryCommandHandler
 {
     private readonly ILearningProfileRepository _learningProfileRepository;
     private readonly ILearningRoadmapRepository _roadmapRepository;
+    private readonly IStageProgressRepository? _stageProgressRepository;
     private readonly IContentGrpcClient? _contentGrpcClient;
     private readonly ILogger<CompleteSkillMasteryCommandHandler> _logger;
 
@@ -44,12 +45,14 @@ public class CompleteSkillMasteryCommandHandler
         ILearningProfileRepository learningProfileRepository,
         ILearningRoadmapRepository roadmapRepository,
         ILogger<CompleteSkillMasteryCommandHandler> logger,
-        IContentGrpcClient? contentGrpcClient = null)
+        IContentGrpcClient? contentGrpcClient = null,
+        IStageProgressRepository? stageProgressRepository = null)
     {
         _learningProfileRepository = learningProfileRepository;
         _roadmapRepository = roadmapRepository;
         _logger = logger;
         _contentGrpcClient = contentGrpcClient;
+        _stageProgressRepository = stageProgressRepository;
     }
 
     public async Task<Result<CompleteSkillMasteryResponseDto>> Handle(
@@ -79,33 +82,87 @@ public class CompleteSkillMasteryCommandHandler
             var activeRoadmap = roadmaps.FirstOrDefault(r =>
                 string.Equals(r.Status, "ACTIVE", StringComparison.OrdinalIgnoreCase)) ?? roadmaps.FirstOrDefault();
 
-            if (activeRoadmap?.Nodes != null && activeRoadmap.Nodes.Count > 0)
+            if (activeRoadmap != null)
             {
+                activeRoadmap.Nodes ??= new List<V_Eval_Practice_Service.Domain.Entities.RoadmapNode>();
                 bool changed = false;
                 var now = DateTime.UtcNow;
 
-                foreach (var matchingNode in activeRoadmap.Nodes.Where(n =>
-                    n.SkillId == request.SkillId &&
-                    !string.Equals(n.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(n.Status, "SKIPPED_PRUNED", StringComparison.OrdinalIgnoreCase)))
+                IReadOnlyList<SkillTreeNodeDto>? skillsTree = null;
+                if (_contentGrpcClient != null)
                 {
-                    matchingNode.Status = "COMPLETED";
-                    matchingNode.CompletedAt = now;
-                    matchingNode.QuizScore = Math.Round(clampedMastery * 10.0, 2);
-                    matchingNode.IsQuizPassed = true;
+                    try
+                    {
+                        skillsTree = await _contentGrpcClient.GetSkillsTreeAsync(ct);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Không tải được SkillsTree khi hoàn thành kỹ năng {SkillId}.", request.SkillId);
+                    }
+                }
+                var skillLookup = skillsTree?.ToDictionary(s => s.SkillId, s => s) ?? new Dictionary<Guid, SkillTreeNodeDto>();
+
+                var existingMatches = activeRoadmap.Nodes
+                    .Where(n => n.SkillId == request.SkillId)
+                    .ToList();
+
+                V_Eval_Practice_Service.Domain.Entities.RoadmapNode targetRoadmapNode;
+
+                if (existingMatches.Count > 0)
+                {
+                    targetRoadmapNode = existingMatches[0];
+                    foreach (var matchingNode in existingMatches)
+                    {
+                        if (!string.Equals(matchingNode.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase) || matchingNode.IsPruned)
+                        {
+                            matchingNode.Status = "COMPLETED";
+                            matchingNode.IsPruned = false;
+                            matchingNode.CompletedAt ??= now;
+                            matchingNode.UnlockedAt ??= now;
+                            matchingNode.QuizScore = Math.Round(clampedMastery * 10.0, 2);
+                            matchingNode.IsQuizPassed = true;
+                            changed = true;
+                        }
+                    }
+                }
+                else
+                {
+                    // Bổ sung chặng COMPLETED vào RoadmapNodes để bài học sinh đã làm xong hiển thị đầy đủ trên cả DAG cá nhân & tab Đã hoàn thành
+                    int nextStepOrder = activeRoadmap.Nodes.Count > 0
+                        ? activeRoadmap.Nodes.Max(n => n.StepOrder) + 1
+                        : 1;
+                    skillLookup.TryGetValue(request.SkillId, out var skMeta);
+
+                    targetRoadmapNode = new V_Eval_Practice_Service.Domain.Entities.RoadmapNode
+                    {
+                        NodeId = Guid.NewGuid(),
+                        RoadmapId = activeRoadmap.RoadmapId,
+                        SkillId = request.SkillId,
+                        StepOrder = nextStepOrder,
+                        MaterialId = skMeta?.MaterialId,
+                        Status = "COMPLETED",
+                        IsPruned = false,
+                        UnlockedAt = now,
+                        CompletedAt = now,
+                        QuizScore = Math.Round(clampedMastery * 10.0, 2),
+                        IsQuizPassed = true,
+                        SourceType = "CURRICULUM",
+                        IsPrescriptionBoost = false,
+                        ReopenedCount = 0
+                    };
+                    activeRoadmap.Nodes.Add(targetRoadmapNode);
+                    await _roadmapRepository.AddNodeAsync(targetRoadmapNode, ct);
                     changed = true;
                 }
 
-                if (_contentGrpcClient != null)
+                if (skillLookup.Count > 0 && activeRoadmap.Nodes.Count > 0)
                 {
-                    var skillsTree = await _contentGrpcClient.GetSkillsTreeAsync(ct);
                     var profiles = await _learningProfileRepository.GetByStudentIdAsync(request.Request.StudentId, ct);
                     var masteryMap = profiles
                         .GroupBy(p => p.SkillId)
                         .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.LastUpdated).First().MasteryScore);
                     masteryMap[request.SkillId] = Math.Max(masteryMap.GetValueOrDefault(request.SkillId, 0.0), clampedMastery);
 
-                    var skillLookup = skillsTree.ToDictionary(s => s.SkillId, s => s);
                     var nodesBySkill = activeRoadmap.Nodes
                         .GroupBy(n => n.SkillId)
                         .ToDictionary(g => g.Key, g => g.First());
@@ -137,10 +194,50 @@ public class CompleteSkillMasteryCommandHandler
 
                 if (changed)
                 {
+                    activeRoadmap.TotalMilestones = Math.Max(activeRoadmap.TotalMilestones, activeRoadmap.Nodes.Count(n => !n.IsPruned));
                     activeRoadmap.CompletedMilestones = activeRoadmap.Nodes.Count(n =>
                         string.Equals(n.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase));
                     activeRoadmap.UpdatedAt = now;
                     await _roadmapRepository.SaveChangesAsync(ct);
+                }
+
+                // Lưu luôn bản ghi StageProgress COMPLETED để khi học sinh bấm Xem lại vẫn giữ nguyên sổ ghi nhớ Reflect
+                if (_stageProgressRepository != null && targetRoadmapNode.NodeId != Guid.Empty)
+                {
+                    var existingSp = await _stageProgressRepository.GetByStudentAndNodeAsync(
+                        request.Request.StudentId,
+                        targetRoadmapNode.NodeId,
+                        ct);
+                    if (existingSp == null)
+                    {
+                        await _stageProgressRepository.AddAsync(new V_Eval_Practice_Service.Domain.Entities.StageProgress
+                        {
+                            Id = Guid.NewGuid(),
+                            StudentId = request.Request.StudentId,
+                            RoadmapNodeId = targetRoadmapNode.NodeId,
+                            AttemptNo = 1,
+                            CurrentStep = "REFLECT",
+                            Status = "COMPLETED",
+                            VideoWatchPercentage = 100m,
+                            BktMasteryPlt = clampedMastery,
+                            ConfidenceRating = Math.Clamp(request.Request.ConfidenceRating, 1, 5),
+                            LearnedSummary = request.Request.LearnedSummary?.Trim(),
+                            MistakeNotes = request.Request.MistakeNotes?.Trim(),
+                            CreatedAt = now,
+                            UpdatedAt = now
+                        }, ct);
+                    }
+                    else if (!string.Equals(existingSp.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase))
+                    {
+                        existingSp.CurrentStep = "REFLECT";
+                        existingSp.Status = "COMPLETED";
+                        existingSp.BktMasteryPlt = Math.Max(existingSp.BktMasteryPlt, clampedMastery);
+                        existingSp.ConfidenceRating = Math.Clamp(request.Request.ConfidenceRating, 1, 5);
+                        existingSp.LearnedSummary = request.Request.LearnedSummary?.Trim();
+                        existingSp.MistakeNotes = request.Request.MistakeNotes?.Trim();
+                        existingSp.UpdatedAt = now;
+                        await _stageProgressRepository.UpdateAsync(existingSp, ct);
+                    }
                 }
             }
         }

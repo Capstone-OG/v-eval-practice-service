@@ -43,7 +43,7 @@ public class GetNextQuestionQueryHandler : IRequestHandler<GetNextQuestionQuery,
 
         int currentAttemptCount = progress.AdaptiveAttempts?.Count ?? 0;
 
-        if (progress.Status == "COMPLETED" || progress.CurrentStep == "REFLECT")
+        if (!request.AllowPracticeMore && (progress.Status == "COMPLETED" || progress.CurrentStep == "REFLECT"))
         {
             return Result<NextQuestionResponseDto>.Success(new NextQuestionResponseDto(
                 progress.Id,
@@ -69,16 +69,27 @@ public class GetNextQuestionQueryHandler : IRequestHandler<GetNextQuestionQuery,
             ));
         }
 
-        if (progress.CurrentStep != "APPLY")
+        if (progress.CurrentStep != "APPLY" && progress.Status != "COMPLETED")
         {
-            return Result<NextQuestionResponseDto>.Failure(
-                Error.Validation("StageProgress.InvalidStep",
-                    $"Tiến trình chặng học hiện đang ở bước '{progress.CurrentStep}'. Bạn cần hoàn thành bước LEARN (>= 80%) để mở khóa luyện tập APPLY."));
+            // Tự động đồng bộ tiến trình sang APPLY khi học sinh đã vào thẳng bước luyện tập, không bật cảnh báo chặn bước PREVIEW
+            progress.CurrentStep = "APPLY";
+            progress.VideoWatchPercentage = Math.Max(progress.VideoWatchPercentage, 100m);
+            progress.UpdatedAt = DateTime.UtcNow;
+            await _stageProgressRepository.UpdateAsync(progress, ct);
         }
+
+        var excludedIds = request.ExcludeQuestionIds != null
+            ? request.ExcludeQuestionIds.Where(id => id != Guid.Empty).ToHashSet()
+            : new HashSet<Guid>();
 
         var answeredIds = progress.AdaptiveAttempts != null
             ? progress.AdaptiveAttempts.Select(a => a.QuestionId).ToHashSet()
             : new HashSet<Guid>();
+
+        foreach (var exId in excludedIds)
+        {
+            answeredIds.Add(exId);
+        }
 
         var candidatePool = new List<CandidateQuestion>();
         Guid skillId = progress.RoadmapNode?.SkillId ?? Guid.Empty;
@@ -121,6 +132,13 @@ public class GetNextQuestionQueryHandler : IRequestHandler<GetNextQuestionQuery,
         }
 
         var selected = _zpdQuestionSelector.SelectNextQuestion(progress.BktMasteryPlt, candidatePool, answeredIds);
+
+        // Nếu học sinh vừa báo lỗi đổi câu hoặc bấm Luyện ôn thêm mà các câu còn lại đã từng làm trước đó,
+        // cho phép xoay vòng câu chưa nằm trong danh sách báo lỗi (excludedIds) để luôn đổi sang câu khác ngay!
+        if (selected == null && candidatePool.Count > 0 && (excludedIds.Count > 0 || request.AllowPracticeMore))
+        {
+            selected = _zpdQuestionSelector.SelectNextQuestion(progress.BktMasteryPlt, candidatePool, excludedIds);
+        }
 
         if (selected == null)
         {

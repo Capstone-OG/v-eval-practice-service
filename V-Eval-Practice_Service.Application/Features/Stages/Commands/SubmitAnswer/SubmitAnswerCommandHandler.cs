@@ -20,6 +20,7 @@ public class SubmitAnswerCommandHandler : IRequestHandler<SubmitAnswerCommand, R
     private readonly IStageProgressRepository _stageProgressRepository;
     private readonly IMistakeNotebookRepository _mistakeNotebookRepository;
     private readonly ILearningProfileRepository _learningProfileRepository;
+    private readonly ILearningRoadmapRepository? _roadmapRepository;
     private readonly IBktEngine _bktEngine;
     private readonly IContentGrpcClient _contentGrpcClient;
     private readonly Application.Common.Interfaces.Services.IClassHeatmapAggregatorService _aggregatorService;
@@ -34,7 +35,8 @@ public class SubmitAnswerCommandHandler : IRequestHandler<SubmitAnswerCommand, R
         IContentGrpcClient contentGrpcClient,
         Application.Common.Interfaces.Services.IClassHeatmapAggregatorService aggregatorService,
         IClassEnrollmentRepository classEnrollmentRepository,
-        ILogger<SubmitAnswerCommandHandler> logger)
+        ILogger<SubmitAnswerCommandHandler> logger,
+        ILearningRoadmapRepository? roadmapRepository = null)
     {
         _stageProgressRepository = stageProgressRepository;
         _mistakeNotebookRepository = mistakeNotebookRepository;
@@ -44,6 +46,7 @@ public class SubmitAnswerCommandHandler : IRequestHandler<SubmitAnswerCommand, R
         _aggregatorService = aggregatorService;
         _classEnrollmentRepository = classEnrollmentRepository;
         _logger = logger;
+        _roadmapRepository = roadmapRepository;
     }
 
     public async Task<Result<SubmitAnswerResponseDto>> Handle(SubmitAnswerCommand request, CancellationToken ct)
@@ -208,6 +211,22 @@ public class SubmitAnswerCommandHandler : IRequestHandler<SubmitAnswerCommand, R
         await _stageProgressRepository.AddAttemptAsync(attempt, ct);
         await _stageProgressRepository.UpdateAsync(progress, ct);
 
+        Guid? mappedRemedialNodeId = null;
+        Guid? mappedRemedialSkillId = null;
+        string? mappedRemedialSkillName = null;
+
+        if (isRemedialTriggered)
+        {
+            (mappedRemedialNodeId, mappedRemedialSkillId, mappedRemedialSkillName) =
+                await MapRemedialSupplementaryStageAsync(progress, ct);
+
+            if (!string.IsNullOrWhiteSpace(mappedRemedialSkillName))
+            {
+                feedbackMessage =
+                    $"Bạn vừa trả lời chưa đúng 3 câu liên tiếp. Hệ thống đã mở gói kiến thức bổ trợ và tự động map Chặng bổ sung nền tảng \"{mappedRemedialSkillName}\" vào Lộ trình & Sơ đồ DAG cá nhân của bạn.";
+            }
+        }
+
         // 9. Đồng bộ xác suất thành thạo mới trực tiếp vào bảng LearningProfiles của học sinh
         if (progress.RoadmapNode != null && progress.RoadmapNode.SkillId != Guid.Empty)
         {
@@ -314,10 +333,204 @@ public class SubmitAnswerCommandHandler : IRequestHandler<SubmitAnswerCommand, R
             isRemedialTriggered,
             feedbackMessage,
             nextAction,
-            explanation
+            explanation,
+            mappedRemedialNodeId,
+            mappedRemedialSkillId,
+            mappedRemedialSkillName
         );
 
         return Result<SubmitAnswerResponseDto>.Success(response);
+    }
+
+    private async Task<(Guid? NodeId, Guid? SkillId, string? SkillName)> MapRemedialSupplementaryStageAsync(
+        StageProgress progress,
+        CancellationToken ct)
+    {
+        if (_roadmapRepository == null || progress.RoadmapNode == null || progress.RoadmapNode.SkillId == Guid.Empty)
+        {
+            return (null, null, null);
+        }
+
+        try
+        {
+            var roadmap = progress.RoadmapNode.Roadmap
+                ?? await _roadmapRepository.GetLatestByStudentIdAsync(progress.StudentId, ct);
+            if (roadmap == null || roadmap.Nodes == null)
+            {
+                return (null, null, null);
+            }
+
+            var skillsTree = await _contentGrpcClient.GetSkillsTreeAsync(ct);
+            if (skillsTree == null || skillsTree.Count == 0)
+            {
+                return (null, null, null);
+            }
+
+            var skillLookup = skillsTree.ToDictionary(s => s.SkillId, s => s);
+            var currentSkillId = progress.RoadmapNode.SkillId;
+            if (!skillLookup.TryGetValue(currentSkillId, out var currentSkill))
+            {
+                return (null, null, null);
+            }
+
+            var profiles = await _learningProfileRepository.GetByStudentIdAsync(progress.StudentId, ct);
+            var masteryBySkill = profiles
+                .GroupBy(p => p.SkillId)
+                .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.LastUpdated).First().MasteryScore);
+
+            RoadmapNode? existingBySkill(Guid sid) => roadmap.Nodes.FirstOrDefault(n => n.SkillId == sid);
+            bool IsUnmastered(Guid sid)
+            {
+                var rn = existingBySkill(sid);
+                bool completedNode = rn != null && string.Equals(rn.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase);
+                double m = masteryBySkill.GetValueOrDefault(sid, 0.0);
+                return !completedNode && m < 0.85;
+            }
+
+            SkillTreeNodeDto? remedialSkill = null;
+
+            // 1. Ưu tiên kỹ năng tiên quyết trực tiếp trên DAG (PrerequisiteIds)
+            if (currentSkill.PrerequisiteIds != null && currentSkill.PrerequisiteIds.Count > 0)
+            {
+                var explicitCands = currentSkill.PrerequisiteIds
+                    .Where(pid => pid != Guid.Empty && pid != currentSkillId && skillLookup.ContainsKey(pid))
+                    .Select(pid => skillLookup[pid])
+                    .ToList();
+
+                remedialSkill = explicitCands.FirstOrDefault(s =>
+                                    string.Equals(s.DomainCode, currentSkill.DomainCode, StringComparison.OrdinalIgnoreCase) &&
+                                    IsUnmastered(s.SkillId))
+                                ?? explicitCands.FirstOrDefault(s => IsUnmastered(s.SkillId))
+                                ?? explicitCands.FirstOrDefault(s =>
+                                    string.Equals(s.DomainCode, currentSkill.DomainCode, StringComparison.OrdinalIgnoreCase))
+                                ?? explicitCands.FirstOrDefault();
+            }
+
+            // 2. Nếu chưa có cạnh tiên quyết tường minh trong DB2, chọn kỹ năng nền tảng liền trước trong cùng Bài / Chương SGK
+            if (remedialSkill == null)
+            {
+                var patterns = skillsTree
+                    .Where(s => string.IsNullOrWhiteSpace(s.Level) || string.Equals(s.Level, "PATTERN", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+
+                var sameChapterTrack = patterns
+                    .Where(s =>
+                        string.Equals(s.SubjectName, currentSkill.SubjectName, StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(s.ChapterName, currentSkill.ChapterName, StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(s => s.LessonName, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                int curIdx = sameChapterTrack.FindIndex(s => s.SkillId == currentSkillId);
+                if (curIdx > 0)
+                {
+                    for (int j = curIdx - 1; j >= 0; j--)
+                    {
+                        if (IsUnmastered(sameChapterTrack[j].SkillId))
+                        {
+                            remedialSkill = sameChapterTrack[j];
+                            break;
+                        }
+                    }
+                    remedialSkill ??= sameChapterTrack[curIdx - 1];
+                }
+                else if (sameChapterTrack.Count > 1)
+                {
+                    remedialSkill = sameChapterTrack.FirstOrDefault(s => s.SkillId != currentSkillId && IsUnmastered(s.SkillId))
+                                    ?? sameChapterTrack.FirstOrDefault(s => s.SkillId != currentSkillId);
+                }
+            }
+
+            if (remedialSkill == null || remedialSkill.SkillId == currentSkillId)
+            {
+                return (null, null, null);
+            }
+
+            var now = DateTime.UtcNow;
+            var targetNode = existingBySkill(remedialSkill.SkillId);
+            int anchorStep = Math.Max(1, progress.RoadmapNode.StepOrder);
+
+            if (targetNode == null)
+            {
+                foreach (var n in roadmap.Nodes.Where(n => n.StepOrder >= anchorStep))
+                {
+                    n.StepOrder += 1;
+                }
+
+                targetNode = new RoadmapNode
+                {
+                    NodeId = Guid.NewGuid(),
+                    RoadmapId = roadmap.RoadmapId,
+                    SkillId = remedialSkill.SkillId,
+                    StepOrder = anchorStep,
+                    MaterialId = remedialSkill.MaterialId,
+                    Status = "IN_PROGRESS",
+                    IsPruned = false,
+                    UnlockedAt = now,
+                    SourceType = "REMEDIAL",
+                    IsPrescriptionBoost = true,
+                    ReopenedCount = 0
+                };
+                roadmap.Nodes.Add(targetNode);
+                await _roadmapRepository.AddNodeAsync(targetNode, ct);
+            }
+            else if (targetNode.NodeId != progress.RoadmapNode.NodeId)
+            {
+                targetNode.IsPruned = false;
+                targetNode.IsPrescriptionBoost = true;
+                targetNode.SourceType = "REMEDIAL";
+                if (string.Equals(targetNode.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase))
+                {
+                    targetNode.Status = "IN_PROGRESS";
+                    targetNode.ReopenedCount += 1;
+                    targetNode.LastReopenedAt = now;
+                    targetNode.UnlockedAt ??= now;
+                }
+                else
+                {
+                    targetNode.Status = "IN_PROGRESS";
+                    targetNode.UnlockedAt ??= now;
+                }
+
+                if (targetNode.StepOrder > progress.RoadmapNode.StepOrder)
+                {
+                    int oldStep = targetNode.StepOrder;
+                    foreach (var n in roadmap.Nodes.Where(n =>
+                                 n.NodeId != targetNode.NodeId &&
+                                 n.StepOrder >= anchorStep &&
+                                 n.StepOrder < oldStep))
+                    {
+                        n.StepOrder += 1;
+                    }
+                    targetNode.StepOrder = anchorStep;
+                }
+            }
+
+            // Nếu kỹ năng nền tảng này trước đó từng lưu >= 0.85 trong LearningProfiles, hạ xuống 0.55 để DAG Cá nhân hiển thị mở khóa Chặng bổ sung cần ôn lại
+            if (masteryBySkill.TryGetValue(remedialSkill.SkillId, out var prevM) && prevM >= 0.85)
+            {
+                await _learningProfileRepository.UpsertSkillPriorsAsync(
+                    progress.StudentId,
+                    new List<(Guid SkillId, double MasteryScore)> { (remedialSkill.SkillId, 0.55) },
+                    ct);
+            }
+
+            roadmap.TotalMilestones = Math.Max(roadmap.TotalMilestones, roadmap.Nodes.Count(n => !n.IsPruned));
+            roadmap.CompletedMilestones = roadmap.Nodes.Count(n => string.Equals(n.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase));
+            roadmap.UpdatedAt = now;
+            await _roadmapRepository.SaveChangesAsync(ct);
+
+            _logger.LogInformation(
+                "[BR-03] Đã tự động map Chặng bổ sung nền tảng {RemedialSkillName} ({RemedialSkillId}, Node={NodeId}) cho học sinh {StudentId} sau khi sai 3 câu liên tiếp.",
+                remedialSkill.Name, remedialSkill.SkillId, targetNode.NodeId, progress.StudentId);
+
+            return (targetNode.NodeId, remedialSkill.SkillId, remedialSkill.Name);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[BR-03] Không thể tự động map chặng bổ sung trên lộ trình cho học sinh {StudentId}.", progress.StudentId);
+            return (null, null, null);
+        }
     }
 
     private static void ResolveFallbackItemParameters(Guid questionId, out string correctOption, out double difficultyB, out double discriminationA)

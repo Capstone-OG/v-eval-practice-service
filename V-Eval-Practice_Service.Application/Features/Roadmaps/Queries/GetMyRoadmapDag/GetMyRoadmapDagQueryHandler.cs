@@ -86,7 +86,7 @@ public class GetMyRoadmapDagQueryHandler : IRequestHandler<GetMyRoadmapDagQuery,
         var cycles = _tarjanCycleDetector.DetectCycles(fullAdj);
 
         // 3. Nạp dữ liệu học tập thực tế của học sinh từ DB3 (Roadmap, LearningProfiles, StageProgress)
-        var roadmap = await _roadmapRepository.GetActiveByStudentIdAsync(request.StudentId, ct);
+        var roadmap = await _roadmapRepository.GetLatestByStudentIdAsync(request.StudentId, ct);
         var profiles = await _learningProfileRepository.GetByStudentIdAsync(request.StudentId, ct);
         var profileBySkill = profiles
             .GroupBy(p => p.SkillId)
@@ -247,10 +247,16 @@ public class GetMyRoadmapDagQueryHandler : IRequestHandler<GetMyRoadmapDagQuery,
                     .ThenBy(x => x.Skill.Name, StringComparer.OrdinalIgnoreCase)
                     .ToList());
 
-        // Chỉ những kỹ năng CHƯA hoàn thành / còn yếu (< 85%) trong lộ trình (hoặc được gắn Toa bù điểm) mới là "Ưu tiên" (CORE)
+        // Chỉ những kỹ năng CHƯA hoàn thành / còn yếu (< 85%) trong lộ trình (hoặc được gắn Toa bù điểm / Chặng bổ sung) mới là "Ưu tiên" (CORE)
         var corePrioritySkills = enrichedAll
-            .Where(x => x.InRoadmap && !x.IsPruned && x.Status != "COMPLETED" && (x.MasteryPlt < 0.85 || (x.RoadmapNode?.IsPrescriptionBoost ?? false)))
-            .OrderByDescending(x => x.RoadmapNode?.IsPrescriptionBoost ?? false)
+            .Where(x => x.InRoadmap && !x.IsPruned && x.Status != "COMPLETED" && (
+                x.MasteryPlt < 0.85 ||
+                (x.RoadmapNode?.IsPrescriptionBoost ?? false) ||
+                string.Equals(x.RoadmapNode?.SourceType, "PRESCRIPTION", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(x.RoadmapNode?.SourceType, "REMEDIAL", StringComparison.OrdinalIgnoreCase)))
+            .OrderByDescending(x => (x.RoadmapNode?.IsPrescriptionBoost ?? false)
+                || string.Equals(x.RoadmapNode?.SourceType, "PRESCRIPTION", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(x.RoadmapNode?.SourceType, "REMEDIAL", StringComparison.OrdinalIgnoreCase))
             .ThenBy(x => x.RoadmapNode!.StepOrder)
             .Take(40)
             .ToList();
@@ -259,9 +265,25 @@ public class GetMyRoadmapDagQueryHandler : IRequestHandler<GetMyRoadmapDagQuery,
         {
             priorityRoleBySkill[core.Skill.SkillId] = "CORE";
             bool isPrescriptionCore = (core.RoadmapNode?.IsPrescriptionBoost ?? false)
-                || string.Equals(core.RoadmapNode?.SourceType, "PRESCRIPTION", StringComparison.OrdinalIgnoreCase);
+                || string.Equals(core.RoadmapNode?.SourceType, "PRESCRIPTION", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(core.RoadmapNode?.SourceType, "REMEDIAL", StringComparison.OrdinalIgnoreCase);
 
-            // 1 node nền tảng TRƯỚC: ưu tiên cạnh thật; CHỈ riêng chặng Toa bù điểm mới fallback ±1 trong cùng Chương SGK
+            // Giữ kết nối từ các tiên quyết ĐÃ HOÀN THÀNH sang chặng ưu tiên để node đã học không bị đứt mạch trên DAG cá nhân
+            if (core.Skill.PrerequisiteIds != null)
+            {
+                foreach (var donePid in core.Skill.PrerequisiteIds)
+                {
+                    if (donePid != core.Skill.SkillId &&
+                        enrichedById.TryGetValue(donePid, out var donePre) &&
+                        donePre.DomainKey == core.DomainKey &&
+                        donePre.Status == "COMPLETED")
+                    {
+                        expandedNeighborEdges.Add((donePid, core.Skill.SkillId));
+                    }
+                }
+            }
+
+            // 1 node nền tảng TRƯỚC: ưu tiên cạnh thật; chặng Toa bù điểm / Bổ sung hỗ trợ fallback ±1 trong cùng Chương SGK
             Guid? preId = core.Skill.PrerequisiteIds?
                 .FirstOrDefault(pid =>
                     enrichedById.TryGetValue(pid, out var p) &&
@@ -272,6 +294,10 @@ public class GetMyRoadmapDagQueryHandler : IRequestHandler<GetMyRoadmapDagQuery,
             if (isPrescriptionCore && (!preId.HasValue || preId.Value == Guid.Empty) && chapterSkillTracks.TryGetValue(core.ChapterKey, out var chTrackPre))
             {
                 int idx = chTrackPre.FindIndex(x => x.Skill.SkillId == core.Skill.SkillId);
+                if (idx > 0 && chTrackPre[idx - 1].Status == "COMPLETED")
+                {
+                    expandedNeighborEdges.Add((chTrackPre[idx - 1].Skill.SkillId, core.Skill.SkillId));
+                }
                 for (int j = idx - 1; j >= 0; j--)
                 {
                     var cand = chTrackPre[j];
@@ -323,13 +349,13 @@ public class GetMyRoadmapDagQueryHandler : IRequestHandler<GetMyRoadmapDagQuery,
             }
         }
 
-        // 4c. Mở bước nâng cao kế tiếp cho các node ĐÃ HOÀN THÀNH (COMPLETED) trong lộ trình:
+        // 4c. Mở bước nâng cao kế tiếp cho TẤT CẢ các node ĐÃ HOÀN THÀNH (COMPLETED - cả trong lộ trình lẫn kỹ năng nền tảng đã học xong):
         // Chỉ nối theo cạnh thật đi ra (reverseExplicitAdj) khi mọi tiên quyết đã đạt >= 85% / COMPLETED
-        var completedInRoadmap = enrichedAll
-            .Where(x => x.InRoadmap && x.Status == "COMPLETED")
+        var completedPersonalSkills = enrichedAll
+            .Where(x => x.Status == "COMPLETED")
             .ToList();
 
-        foreach (var comp in completedInRoadmap)
+        foreach (var comp in completedPersonalSkills)
         {
             if (!reverseExplicitAdj.TryGetValue(comp.Skill.SkillId, out var outgoingIds))
                 continue;
@@ -357,6 +383,13 @@ public class GetMyRoadmapDagQueryHandler : IRequestHandler<GetMyRoadmapDagQuery,
             }
         }
 
+        // Quy chuẩn tập node Cá nhân: LUÔN GIỮ toàn bộ bài đã hoàn thành (Status == COMPLETED, kể cả bài nền tảng ngoài RoadmapNodes),
+        // cộng với các chặng đang kích hoạt trên lộ trình (!IsPruned) và các node lân cận ưu tiên (PREREQ / CORE / NEXT).
+        bool IsPersonalDagSkill(EnrichedSkill x) =>
+            x.Status == "COMPLETED"
+            || (x.InRoadmap && !x.IsPruned && !string.Equals(x.RoadmapNode?.Status, "SKIPPED_PRUNED", StringComparison.OrdinalIgnoreCase))
+            || priorityRoleBySkill.ContainsKey(x.Skill.SkillId);
+
         // 5. Thống kê tổng hợp 4 khối môn (luôn trả về để render 4 tab khối môn + tổng số ~1.410 node)
         var byDomain = enrichedAll.GroupBy(x => x.DomainKey).ToDictionary(g => g.Key, g => g.ToList());
         var domainSummaries = new List<DagDomainSummaryDto>(DomainDefinitions.Length);
@@ -366,7 +399,7 @@ public class GetMyRoadmapDagQueryHandler : IRequestHandler<GetMyRoadmapDagQuery,
             var list = byDomain.TryGetValue(dKey, out var found) ? found : new List<EnrichedSkill>();
             int completed = list.Count(x => x.Status == "COMPLETED");
             int inProg = list.Count(x => x.Status == "IN_PROGRESS");
-            int inRm = list.Count(x => x.InRoadmap || priorityRoleBySkill.ContainsKey(x.Skill.SkillId));
+            int inRm = list.Count(IsPersonalDagSkill);
             int chCount = list.Select(x => x.ChapterKey).Distinct().Count();
             int pct = list.Count > 0 ? (int)Math.Round(completed * 100.0 / list.Count) : 0;
 
@@ -432,7 +465,8 @@ public class GetMyRoadmapDagQueryHandler : IRequestHandler<GetMyRoadmapDagQuery,
             int priorityCnt = ch.Items.Count(x => priorityRoleBySkill.ContainsKey(x.Skill.SkillId));
             int prescriptionCnt = ch.Items.Count(x =>
                 (x.RoadmapNode?.IsPrescriptionBoost ?? false)
-                || string.Equals(x.RoadmapNode?.SourceType, "PRESCRIPTION", StringComparison.OrdinalIgnoreCase));
+                || string.Equals(x.RoadmapNode?.SourceType, "PRESCRIPTION", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(x.RoadmapNode?.SourceType, "REMEDIAL", StringComparison.OrdinalIgnoreCase));
             int avgM = total > 0 ? (int)Math.Round(ch.Items.Average(x => x.MasteryPlt) * 100.0) : 0;
             int lessonCount = ch.Items
                 .Select(x => string.IsNullOrWhiteSpace(x.LessonName) ? x.ChapterName : x.LessonName.Trim())
@@ -500,9 +534,9 @@ public class GetMyRoadmapDagQueryHandler : IRequestHandler<GetMyRoadmapDagQuery,
 
         if (mode == "personal")
         {
-            // Chế độ Cá nhân: gồm các chặng lộ trình đầu vào + 2 node liền kề (Tiên quyết trước & Kế tiếp sau) theo từng miền!
+            // Chế độ Cá nhân: LUÔN giữ toàn bộ bài học sinh đã hoàn thành + các chặng lộ trình đang mở + node lân cận ưu tiên!
             targetSkills = domainSkills
-                .Where(x => x.InRoadmap || priorityRoleBySkill.ContainsKey(x.Skill.SkillId))
+                .Where(IsPersonalDagSkill)
                 .OrderBy(x => x.SubjectName, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(x => x.RoadmapNode?.StepOrder ?? int.MaxValue)
                 .ThenBy(x => x.GradeLevel == 0 ? 99 : x.GradeLevel)
