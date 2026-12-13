@@ -128,6 +128,12 @@ public class GetMyRoadmapQueryHandler : IRequestHandler<GetMyRoadmapQuery, Resul
                     assessmentStatus = "COMPLETED";
                     masteryPlt = stageProg?.BktMasteryPlt ?? heatmapCell?.PltValue ?? 0.90;
                 }
+                else if (n.IsPrescriptionBoost || string.Equals(n.SourceType, "PRESCRIPTION", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Chặng được bổ sung/ưu tiên từ Toa bù điểm luôn nằm trong nhóm Ưu tiên (WEAK) cho tới khi hoàn thành P-L-A-R
+                    masteryPlt = Math.Max(stageProg?.BktMasteryPlt ?? 0.0, heatmapCell?.PltValue ?? 0.0);
+                    assessmentStatus = "WEAK";
+                }
                 else if (heatmapCell != null)
                 {
                     // Đã được kiểm tra trực tiếp (qua bài Diagnostic đầu vào, các bài Test/Thi thử làm về sau, hoặc Quick Check/Apply)
@@ -209,7 +215,10 @@ public class GetMyRoadmapQueryHandler : IRequestHandler<GetMyRoadmapQuery, Resul
                 item.MasteryPlt,
                 item.CurrentPlarStep,
                 item.AssessmentStatus,
-                item.GradeLevel
+                item.GradeLevel,
+                item.Entity.SourceType,
+                item.Entity.IsPrescriptionBoost,
+                item.Entity.ReopenedCount
             ));
         }
 

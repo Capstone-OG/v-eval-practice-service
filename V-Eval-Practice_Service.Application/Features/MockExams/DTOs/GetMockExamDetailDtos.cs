@@ -22,7 +22,13 @@ public record MockExamAnswerDetailDto(
     string? Explanation = null,
     string? SkillName = null,
     string? PassageTitle = null,
-    string? PassageContent = null
+    string? PassageContent = null,
+    string? SkillId = null,
+    string? DomainId = null,
+    string? DomainName = null,
+    string? DomainCode = null,
+    string? SubjectName = null,
+    bool HasRecordedAnswer = true
 );
 
 public record GetMockExamDetailResponseDto(

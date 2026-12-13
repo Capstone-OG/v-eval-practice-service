@@ -11,4 +11,3 @@ public record MoveMicroGroupMemberCommand(
     Guid StudentId,
     Guid TargetGroupId
 ) : IRequest<Result<List<ClassMicroGroupDto>>>;
-

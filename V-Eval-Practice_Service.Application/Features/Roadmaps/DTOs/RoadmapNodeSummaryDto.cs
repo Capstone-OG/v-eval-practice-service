@@ -26,5 +26,8 @@ public record RoadmapNodeSummaryDto(
     double MasteryPlt = 0.0,
     string CurrentPlarStep = "",
     string AssessmentStatus = "UNASSESSED",
-    int GradeLevel = 0
+    int GradeLevel = 0,
+    string SourceType = "DIAGNOSTIC",
+    bool IsPrescriptionBoost = false,
+    int ReopenedCount = 0
 );

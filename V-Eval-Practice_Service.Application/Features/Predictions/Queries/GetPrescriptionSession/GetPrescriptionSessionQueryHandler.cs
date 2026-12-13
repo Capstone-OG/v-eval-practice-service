@@ -41,16 +41,7 @@ public class GetPrescriptionSessionQueryHandler
                 Error.NotFound("Prescription.NotFound", "Chưa tìm thấy toa thuốc bù điểm cho học sinh."));
         }
 
-        List<PrescriptionItemDto>? items;
-        try
-        {
-            items = JsonSerializer.Deserialize<List<PrescriptionItemDto>>(prediction.PrescriptionItems);
-        }
-        catch
-        {
-            return Result<PrescriptionSessionResponseDto>.Failure(
-                Error.Validation("Prescription.InvalidData", "Dữ liệu toa thuốc không hợp lệ."));
-        }
+        var items = PrescriptionItemDto.DeserializeList(prediction.PrescriptionItems);
 
         var targetItem = items?.FirstOrDefault(p =>
             string.Equals(p.PatternId, request.PatternId, StringComparison.OrdinalIgnoreCase) ||

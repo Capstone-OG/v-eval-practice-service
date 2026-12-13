@@ -13,6 +13,11 @@ public class StageProgress
     public Guid RoadmapNodeId { get; set; }
 
     /// <summary>
+    /// Lượt học trên cùng một chặng (mặc định 1; tăng lên 2, 3... khi mở học lại từ Toa bù điểm)
+    /// </summary>
+    public int AttemptNo { get; set; } = 1;
+
+    /// <summary>
     /// Bước hiện tại trong chu trình P-L-A-R: PREVIEW, LEARN, APPLY, REFLECT
     /// </summary>
     public string CurrentStep { get; set; } = "PREVIEW";

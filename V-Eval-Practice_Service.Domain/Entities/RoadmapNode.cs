@@ -34,6 +34,12 @@ public class RoadmapNode
     public double? QuizScore { get; set; } = 0.0;
     public bool IsQuizPassed { get; set; } = false;
 
+    // Tích hợp Toa bù điểm 0/1 Knapsack -> Chặng học P-L-A-R
+    public string SourceType { get; set; } = "DIAGNOSTIC"; // DIAGNOSTIC, PRESCRIPTION, CURRICULUM, TEACHER_ADDED
+    public bool IsPrescriptionBoost { get; set; } = false;
+    public int ReopenedCount { get; set; } = 0;
+    public DateTime? LastReopenedAt { get; set; }
+
     // Navigation Properties
     public virtual LearningRoadmap Roadmap { get; set; } = null!;
 }

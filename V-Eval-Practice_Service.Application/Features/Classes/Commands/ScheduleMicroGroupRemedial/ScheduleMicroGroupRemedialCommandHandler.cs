@@ -68,4 +68,3 @@ public class ScheduleMicroGroupRemedialCommandHandler
         return Result<GroupRemedialScheduleDto>.Success(dto);
     }
 }
-

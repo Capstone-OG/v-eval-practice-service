@@ -14,4 +14,3 @@ public record GetTeacherRemedialSessionsQuery(
 public record GetStudentRemedialSessionsQuery(
     Guid StudentId
 ) : IRequest<Result<List<ClassMicroRemedialSessionDto>>>;
-

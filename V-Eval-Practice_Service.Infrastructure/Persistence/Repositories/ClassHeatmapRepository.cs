@@ -133,14 +133,20 @@ public class ClassHeatmapRepository : IClassHeatmapRepository
 
     public async Task BatchUpsertSummariesAsync(IEnumerable<ClassHeatmapSummary> summaries, CancellationToken ct = default)
     {
-        foreach (var item in summaries)
-        {
-            var existing = await _context.ClassHeatmapSummaries
-                .FirstOrDefaultAsync(s => s.ClassId == item.ClassId && s.SkillId == item.SkillId, ct);
+        var list = summaries.ToList();
+        if (list.Count == 0) return;
 
-            if (existing == null)
+        var classIds = list.Select(s => s.ClassId).Distinct().ToList();
+        var existingByKey = await _context.ClassHeatmapSummaries
+            .Where(s => classIds.Contains(s.ClassId))
+            .ToDictionaryAsync(s => (s.ClassId, s.SkillId), ct);
+
+        foreach (var item in list)
+        {
+            if (!existingByKey.TryGetValue((item.ClassId, item.SkillId), out var existing))
             {
                 await _context.ClassHeatmapSummaries.AddAsync(item, ct);
+                existingByKey[(item.ClassId, item.SkillId)] = item;
             }
             else
             {

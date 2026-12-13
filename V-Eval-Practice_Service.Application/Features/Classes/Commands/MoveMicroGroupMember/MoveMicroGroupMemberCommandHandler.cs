@@ -114,4 +114,3 @@ public class MoveMicroGroupMemberCommandHandler : IRequestHandler<MoveMicroGroup
         return Result<List<ClassMicroGroupDto>>.Success(dtos);
     }
 }
-
