@@ -94,33 +94,6 @@ public static class PracticeFlow2SchemaEnsurer
                     ADD COLUMN IF NOT EXISTS "target_score" integer,
                     ADD COLUMN IF NOT EXISTS "quote_breakdown_json" text;
 
-                CREATE TABLE IF NOT EXISTS v_eval_practice."ClassPromotionRecommendations" (
-                    "recommendation_id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-                    "student_id" uuid NOT NULL,
-                    "current_class_id" uuid NOT NULL,
-                    "target_class_id" uuid,
-                    "domain_code" varchar(50),
-                    "source_submission_id" uuid,
-                    "mastery_score" double precision NOT NULL,
-                    "threshold_score" double precision NOT NULL DEFAULT 0.80,
-                    "reason" text NOT NULL,
-                    "status" varchar(30) NOT NULL DEFAULT 'PENDING',
-                    "reviewed_by" uuid,
-                    "reviewed_at" timestamptz,
-                    "review_notes" text,
-                    "created_at" timestamptz NOT NULL DEFAULT now(),
-                    CONSTRAINT "fk_classpromotionrecommendations_current_class_id"
-                        FOREIGN KEY ("current_class_id") REFERENCES v_eval_practice."Classes"("class_id") ON DELETE CASCADE,
-                    CONSTRAINT "fk_classpromotionrecommendations_target_class_id"
-                        FOREIGN KEY ("target_class_id") REFERENCES v_eval_practice."Classes"("class_id") ON DELETE SET NULL,
-                    CHECK (status IN ('PENDING','APPROVED','DISMISSED'))
-                );
-
-                CREATE INDEX IF NOT EXISTS "idx_classpromotionrecommendations_student_status"
-                    ON v_eval_practice."ClassPromotionRecommendations"("student_id", "status");
-                CREATE INDEX IF NOT EXISTS "idx_classpromotionrecommendations_class_status"
-                    ON v_eval_practice."ClassPromotionRecommendations"("current_class_id", "status");
-
                 INSERT INTO v_eval_enrollment."Courses"
                     ("campus_id", "code", "name", "plan_type", "duration_weeks", "tuition_fee", "total_sessions", "price_per_session", "max_enrollment_progress_pct", "exempt_mastery_threshold", "progress_override_pct", "max_class_size", "is_active")
                 SELECT '3fa85f64-5717-4562-b3fc-2c963f66afa6'::uuid, 'DGNL-THANG7-TD', 'Khóa Luyện thi ĐGNL Tháng 7 (Thủ Đức)', 'STANDARD', 14, 400000.00, 40, 10000.00, 30.00, 0.85, 80.00, 15, true
