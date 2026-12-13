@@ -314,4 +314,82 @@ public class AiTutorWorkflowTests
         okTrap.IsValid.Should().BeTrue();
         okTrap.Result!.TrapCode.Should().Be("TRAP_01");
     }
+
+    [Fact]
+    public async Task GetEnrichedInteractions_WhenManagerOnly_ShouldExcludeRawUnsubmittedItems()
+    {
+        var studentA = Guid.NewGuid();
+        var pendingTeacher = BuildRawItem(studentA) with { WorkflowStatus = "PENDING_TEACHER_REVIEW" };
+        var pendingManager = BuildRawItem(studentA) with { WorkflowStatus = "PENDING_MANAGER_REVIEW" };
+        var rejectedBack = BuildRawItem(studentA) with { WorkflowStatus = "REJECTED_RETURN_TO_TEACHER" };
+        var approved = BuildRawItem(studentA) with { WorkflowStatus = "APPROVED_BY_MANAGER" };
+
+        var aiClient = new Mock<IAiTutorClient>();
+        aiClient.Setup(c => c.GetInteractionsAsync(true, 50, 0, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<TutorInteractionItemDto> { pendingTeacher, pendingManager, rejectedBack, approved });
+
+        var result = await AiTutorWorkflowService.GetEnrichedInteractionsAsync(
+            aiClient.Object,
+            identityGrpcClient: null,
+            classEnrollmentRepository: null,
+            reportedOnly: false,
+            limit: 50,
+            offset: 0,
+            isTeacherOnly: false,
+            callerUserId: Guid.NewGuid(),
+            logger: Mock.Of<ILogger>(),
+            CancellationToken.None,
+            isManagerOnly: true);
+
+        result.Should().HaveCount(3);
+        result.Should().NotContain(r => r.WorkflowStatus == "PENDING_TEACHER_REVIEW");
+    }
+
+    [Fact]
+    public async Task SubmitManagerReview_WhenRejectedWithoutReason_ShouldFailValidation()
+    {
+        var aiClient = new Mock<IAiTutorClient>();
+        var res = await AiTutorWorkflowService.SubmitManagerReviewAsync(
+            aiClient.Object,
+            Guid.NewGuid(),
+            decision: "REJECTED",
+            managerId: Guid.NewGuid(),
+            managerName: "Academic Manager",
+            managerNotes: "  ",
+            CancellationToken.None);
+
+        res.IsValidDecision.Should().BeFalse();
+        aiClient.Verify(
+            c => c.ManagerReviewInteractionAsync(It.IsAny<Guid>(), It.IsAny<ManagerReviewInteractionRequestPayload>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task VerifyTeacherInteractionAccess_ShouldAllowOwnStudentAndBlockOtherStudent()
+    {
+        var teacherA = Guid.NewGuid();
+        var teacherB = Guid.NewGuid();
+        var studentA = Guid.NewGuid();
+        var studentB = Guid.NewGuid();
+        var ownItem = BuildRawItem(studentA);
+        var otherItem = BuildRawItem(studentB);
+
+        var aiClient = new Mock<IAiTutorClient>();
+        aiClient.Setup(c => c.GetInteractionsAsync(true, 250, 0, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<TutorInteractionItemDto> { ownItem, otherItem });
+
+        var enrollmentRepo = new Mock<IClassEnrollmentRepository>();
+        enrollmentRepo.Setup(r => r.GetStudentClassContextsAsync(It.Is<IEnumerable<Guid>>(ids => ids.Contains(studentA)), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<(Guid, Guid, string, Guid?, Guid?)> { (studentA, Guid.NewGuid(), "Lớp A", null, teacherA) });
+        enrollmentRepo.Setup(r => r.GetStudentClassContextsAsync(It.Is<IEnumerable<Guid>>(ids => ids.Contains(studentB)), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<(Guid, Guid, string, Guid?, Guid?)> { (studentB, Guid.NewGuid(), "Lớp B", null, teacherB) });
+
+        var allowOwn = await AiTutorWorkflowService.VerifyTeacherInteractionAccessAsync(
+            aiClient.Object, enrollmentRepo.Object, teacherA, Guid.Parse(ownItem.Id));
+        var blockOther = await AiTutorWorkflowService.VerifyTeacherInteractionAccessAsync(
+            aiClient.Object, enrollmentRepo.Object, teacherA, Guid.Parse(otherItem.Id));
+
+        allowOwn.Should().BeTrue();
+        blockOther.Should().BeFalse();
+    }
 }

@@ -21,7 +21,9 @@ public abstract class ApiControllerBase : ControllerBase
         bool IsStudentOnly,
         bool IsTeacherOnly,
         bool HasElevatedRole,
-        bool IsParent = false);
+        bool IsParent = false,
+        bool IsManagerOnly = false,
+        bool IsDirectorOrAdmin = false);
 
     private ISender? _mediator;
     protected ISender Mediator => _mediator ??= HttpContext.RequestServices.GetRequiredService<ISender>();
@@ -57,10 +59,11 @@ public abstract class ApiControllerBase : ControllerBase
             }
         }
 
-        bool hasElevated = roles.Contains("ADMINISTRATOR")
+        bool isDirectorOrAdmin = roles.Contains("ADMINISTRATOR")
             || roles.Contains("ADMIN")
-            || roles.Contains("ACADEMIC_DIRECTOR")
-            || roles.Contains("ACADEMIC_MANAGER");
+            || roles.Contains("ACADEMIC_DIRECTOR");
+        bool isManager = roles.Contains("ACADEMIC_MANAGER") || roles.Contains("MANAGER");
+        bool hasElevated = isDirectorOrAdmin || isManager;
         bool hasTeacher = roles.Contains("TEACHER") || roles.Contains("MENTOR");
         bool hasStudent = roles.Contains("STUDENT");
         bool hasParent = roles.Contains("PARENT");
@@ -70,7 +73,9 @@ public abstract class ApiControllerBase : ControllerBase
             IsStudentOnly: hasStudent && !hasTeacher && !hasElevated && !hasParent,
             IsTeacherOnly: hasTeacher && !hasElevated,
             HasElevatedRole: hasElevated,
-            IsParent: hasParent);
+            IsParent: hasParent,
+            IsManagerOnly: isManager && !isDirectorOrAdmin,
+            IsDirectorOrAdmin: isDirectorOrAdmin);
     }
 
     /// <summary>

@@ -24,10 +24,11 @@ public static class AiTutorWorkflowService
         bool isTeacherOnly,
         Guid callerUserId,
         ILogger? logger,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool isManagerOnly = false)
     {
         // Giáo viên chỉ được phép truy vấn các tương tác đã báo cáo/xử lý (ẩn hoàn toàn chat thường)
-        var effectiveReportedOnly = isTeacherOnly || reportedOnly;
+        var effectiveReportedOnly = isTeacherOnly || isManagerOnly || reportedOnly;
         var rawItems = await aiTutorClient.GetInteractionsAsync(effectiveReportedOnly, limit, offset, cancellationToken);
         if (rawItems.Count == 0)
         {
@@ -136,8 +137,57 @@ public static class AiTutorWorkflowService
                 return true;
             });
         }
+        else if (isManagerOnly)
+        {
+            enriched = enriched.Where(item =>
+            {
+                var wf = (item.WorkflowStatus ?? string.Empty).Trim().ToUpperInvariant();
+                return wf == "PENDING_MANAGER_REVIEW"
+                    || wf == "APPROVED_BY_MANAGER"
+                    || wf == "REJECTED_RETURN_TO_TEACHER";
+            });
+        }
 
         return enriched.ToList();
+    }
+
+    public static Task<IReadOnlyList<TutorInteractionItemDto>> GetStudentInteractionsAsync(
+        IAiTutorClient aiTutorClient,
+        Guid studentId,
+        int limit = 50,
+        int offset = 0,
+        CancellationToken cancellationToken = default)
+        => studentId == Guid.Empty
+            ? Task.FromResult<IReadOnlyList<TutorInteractionItemDto>>(Array.Empty<TutorInteractionItemDto>())
+            : aiTutorClient.GetStudentInteractionsAsync(studentId, limit, offset, cancellationToken);
+
+    public static async Task<bool> VerifyTeacherInteractionAccessAsync(
+        IAiTutorClient aiTutorClient,
+        IClassEnrollmentRepository? classEnrollmentRepository,
+        Guid teacherId,
+        Guid interactionId,
+        CancellationToken cancellationToken = default)
+    {
+        if (teacherId == Guid.Empty || classEnrollmentRepository == null)
+        {
+            return true;
+        }
+
+        var rawItems = await aiTutorClient.GetInteractionsAsync(true, 250, 0, cancellationToken);
+        var target = rawItems.FirstOrDefault(i => Guid.TryParse(i.Id, out var id) && id == interactionId);
+        if (target == null)
+        {
+            var allItems = await aiTutorClient.GetInteractionsAsync(false, 250, 0, cancellationToken);
+            target = allItems.FirstOrDefault(i => Guid.TryParse(i.Id, out var id) && id == interactionId);
+        }
+
+        if (target == null || !Guid.TryParse(target.StudentId, out var studentId) || studentId == Guid.Empty)
+        {
+            return false;
+        }
+
+        var contexts = await classEnrollmentRepository.GetStudentClassContextsAsync(new[] { studentId }, cancellationToken);
+        return contexts.Any(c => c.StudentId == studentId && c.TeacherId == teacherId);
     }
 
     public static Task<InteractionWorkflowResponseDto?> SubmitTeacherHandlingAsync(
@@ -192,11 +242,17 @@ public static class AiTutorWorkflowService
             return (false, null);
         }
 
+        var trimmedNotes = (managerNotes ?? string.Empty).Trim();
+        if (normalizedDecision == "REJECTED" && trimmedNotes.Length < 3)
+        {
+            return (false, null);
+        }
+
         var payload = new ManagerReviewInteractionRequestPayload(
             Decision: normalizedDecision,
             ManagerId: managerId,
             ManagerName: managerName,
-            ManagerNotes: managerNotes
+            ManagerNotes: trimmedNotes
         );
 
         var result = await aiTutorClient.ManagerReviewInteractionAsync(interactionId, payload, cancellationToken);
