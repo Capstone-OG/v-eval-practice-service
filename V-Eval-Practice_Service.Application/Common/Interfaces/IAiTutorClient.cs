@@ -194,6 +194,13 @@ public interface IAiTutorClient
         int offset = 0,
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<TutorInteractionItemDto>> GetStudentInteractionsAsync(
+        Guid studentId,
+        int limit = 50,
+        int offset = 0,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<TutorInteractionItemDto>>(Array.Empty<TutorInteractionItemDto>());
+
     Task<InteractionWorkflowResponseDto?> TeacherHandleInteractionAsync(
         Guid interactionId,
         TeacherHandleInteractionRequestPayload payload,
