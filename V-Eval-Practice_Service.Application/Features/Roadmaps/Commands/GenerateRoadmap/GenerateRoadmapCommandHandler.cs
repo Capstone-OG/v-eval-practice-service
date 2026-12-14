@@ -318,30 +318,7 @@ public class GenerateRoadmapCommandHandler : IRequestHandler<GenerateRoadmapComm
                 ? trackList.FindIndex(x => x.SkillId == weakSkill.SkillId)
                 : -1;
 
-            // 1. Chọn 1 kỹ năng liền kề TRƯỚC (Tiên quyết cùng miền, chưa đạt vững >= 85%)
-            Guid? prevNeighborId = prerequisitesMap.TryGetValue(weakSkill.SkillId, out var dbPre)
-                ? dbPre.FirstOrDefault(pid =>
-                    skillMap.TryGetValue(pid, out var pSk) &&
-                    string.Equals(pSk.DomainCode, weakSkill.DomainCode, StringComparison.OrdinalIgnoreCase) &&
-                    !masteredOrHighSet.Contains(pid))
-                : Guid.Empty;
-
-            if (prevNeighborId == Guid.Empty && trackList != null && idxInTrack > 0)
-            {
-                var candidate = trackList[idxInTrack - 1];
-                if (!masteredOrHighSet.Contains(candidate.SkillId))
-                {
-                    prevNeighborId = candidate.SkillId;
-                }
-            }
-
-            if (prevNeighborId.HasValue && prevNeighborId.Value != Guid.Empty && prevNeighborId.Value != weakSkill.SkillId)
-            {
-                expandedPrioritySet.Add(prevNeighborId.Value);
-                syntheticPriorityEdges.Add((prevNeighborId.Value, weakSkill.SkillId));
-            }
-
-            // 2. Chọn 1 kỹ năng liền kề SAU (Kế tiếp cùng miền, chưa đạt vững >= 85%)
+            // Chọn 1 node kế tiếp SAU (ưu tiên cạnh thật trong DB2, fallback bài liền sau cùng môn/lớp) để gợi ý học tiếp sau khi vá xong lỗ hổng
             Guid? nextNeighborId = adjacencyList.TryGetValue(weakSkill.SkillId, out var dbNext)
                 ? dbNext.FirstOrDefault(nid =>
                     skillMap.TryGetValue(nid, out var nSk) &&
@@ -441,19 +418,44 @@ public class GenerateRoadmapCommandHandler : IRequestHandler<GenerateRoadmapComm
             "[RoadmapGen] Mở rộng lân cận ±1 trên DAG: {WeakCount} lỗ hổng đầu vào -> {PriorityCount} chặng ưu tiên (kèm tiên quyết & nối tiếp), nối tiếp {UnassessedCount} chặng lộ trình chuẩn.",
             weakPatterns.Count, sortedWeakIds.Count, unassessedPatterns.Count);
 
-        // Phần 2 (UNASSESSED — nối tiếp lộ trình học từ đầu đến cuối):
-        // Sắp xếp chuẩn trình tự SGK: Miền yếu trước -> Môn học -> Lớp 10 -> Lớp 11 -> Lớp 12 -> Chương 1..N (số tự nhiên) -> Bài 1..M (số tự nhiên) -> Tên dạng bài
-        var sortedUnassessedIds = unassessedPatterns
-            .OrderBy(s => diagnosticDomainAccuracy.GetValueOrDefault(s.DomainCode, 0.5))
-            .ThenBy(s => GetSubjectSortOrder(s.SubjectName))
-            .ThenBy(s => InferGradeLevel(s.ChapterName, s.LessonName, s.Name) is var g && g == 0 ? 99 : g)
-            .ThenBy(s => ExtractChapterNumber(s.ChapterName))
-            .ThenBy(s => s.ChapterName)
-            .ThenBy(s => ExtractLessonNumber(s.LessonName))
-            .ThenBy(s => s.LessonName)
-            .ThenBy(s => s.Name)
-            .Select(s => s.SkillId)
-            .ToList();
+        // Phần 2 (UNASSESSED): Không nhồi toàn bộ 940+ kỹ năng GDPT 2018 vào tab Cá nhân (đã có tab Toàn bộ 974).
+        // Chỉ fallback tối đa 12 chặng mở đầu (chia đều 4 miền) khi bài thi đầu vào không có kỹ năng yếu nào để lộ trình không bị rỗng.
+        List<Guid> sortedUnassessedIds;
+        if (sortedWeakIds.Count > 0)
+        {
+            sortedUnassessedIds = new List<Guid>();
+        }
+        else
+        {
+            const int FallbackStarterMilestones = 12;
+            var orderedUnassessedList = unassessedPatterns
+                .OrderBy(s => diagnosticDomainAccuracy.GetValueOrDefault(s.DomainCode, 0.5))
+                .ThenBy(s => GetSubjectSortOrder(s.SubjectName))
+                .ThenBy(s => InferGradeLevel(s.ChapterName, s.LessonName, s.Name) is var g && g == 0 ? 99 : g)
+                .ThenBy(s => ExtractChapterNumber(s.ChapterName))
+                .ThenBy(s => s.ChapterName)
+                .ThenBy(s => ExtractLessonNumber(s.LessonName))
+                .ThenBy(s => s.LessonName)
+                .ThenBy(s => s.Name)
+                .ToList();
+
+            var domainQueues = orderedUnassessedList
+                .GroupBy(s => s.DomainCode ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(g => diagnosticDomainAccuracy.GetValueOrDefault(g.Key, 0.5))
+                .Select(g => new Queue<SkillTreeNodeDto>(g))
+                .ToList();
+
+            var selectedUnassessed = new List<SkillTreeNodeDto>(FallbackStarterMilestones);
+            while (selectedUnassessed.Count < FallbackStarterMilestones && domainQueues.Any(q => q.Count > 0))
+            {
+                foreach (var q in domainQueues)
+                {
+                    if (selectedUnassessed.Count >= FallbackStarterMilestones) break;
+                    if (q.Count > 0) selectedUnassessed.Add(q.Dequeue());
+                }
+            }
+            sortedUnassessedIds = selectedUnassessed.Select(s => s.SkillId).ToList();
+        }
 
         // Phần 3 (MASTERED — đã làm bài test đạt điểm OK, hiển thị ở sau cùng):
         var sortedMasteredIds = masteredPatterns
