@@ -488,11 +488,16 @@ public class SubmitDiagnosticCommandHandler : IRequestHandler<SubmitDiagnosticCo
             }
         }
 
-        // Ưu tiên tỷ lệ trả lời hiệu quả (đã giảm trọng số câu khoanh vội < 5s) cho các kỹ năng có trong bài thi đầu vào
-        // để đồng bộ 100% giữa Kết quả chi tiết, Heatmap, Học phí & Lược bỏ Roadmap.
+        // Chỉ fallback sang tỷ lệ trả lời hiệu quả cho các kỹ năng chưa có P(L0) từ IRT AI Engine
+        // (khi AI Engine offline hoặc không trả về prior tương ứng), giữ nguyên P(L0) = sigmoid(theta_skill) từ IRT.
         foreach (var sb in skillBreakdowns)
         {
             var skGuid = ToSkillGuid(sb.SkillId);
+            if (priorsBySkillKey.ContainsKey(skGuid))
+            {
+                continue;
+            }
+
             double effectiveSkillRate = effectiveSkillRates.TryGetValue(sb.SkillId, out var rate)
                 ? rate
                 : sb.AccuracyPercentage / 100.0;

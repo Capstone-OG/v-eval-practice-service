@@ -29,7 +29,8 @@ public class AiDiagnosticClient : IAiDiagnosticClient
         ILogger<AiDiagnosticClient> logger,
         HttpClient? httpClient = null)
     {
-        _httpClient = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        // Give the Python IRT+LLM endpoint headroom above its internal LLM commentary timeout
+        _httpClient = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(45) };
         _serviceUrl = (configuration["AiSettings:ServiceUrl"] ?? "http://localhost:8000").TrimEnd('/');
         _logger = logger;
     }
