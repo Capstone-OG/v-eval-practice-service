@@ -528,4 +528,56 @@ public class TuitionQuoteAndFlow2Tests
         quoteServiceMock.Verify(q => q.SyncStudentTargetScoreAsync(studentId, 900, It.IsAny<CancellationToken>()), Times.Once);
         paymentRepoMock.Verify(r => r.AddClassEnrollmentAsync(It.Is<ClassEnrollment>(e => e.ClassId == classId && e.StudentId == studentId), It.IsAny<CancellationToken>()), Times.Once);
     }
+
+    [Fact]
+    public void TuitionQuoteCalculator_WhenTuitionFeeUpdatedWhilePricePerSessionIsStale_ShouldDeriveConsistentUnitPriceAndQuote()
+    {
+        var course = new Course
+        {
+            CourseId = Guid.NewGuid(),
+            Code = "TD-DOT-1",
+            Name = "Học phí Luyện thi ĐGNL Đợt 1 (Thủ Đức)",
+            TotalSessions = 40,
+            PricePerSession = 10000m,
+            TuitionFee = 800000m,
+            ProgressOverridePct = 30m,
+            MaxEnrollmentProgressPct = 30m
+        };
+
+        var quote = TuitionQuoteCalculator.Calculate(
+            Guid.NewGuid(),
+            course,
+            progressMetrics: null,
+            orderedSkills: Array.Empty<CourseSkillAssessmentItem>());
+
+        quote.UnitPrice.Should().Be(20000m);
+        quote.OriginalAmount.Should().Be(800000m);
+        quote.PassedSessions.Should().Be(12);
+        quote.RemainingSessions.Should().Be(28);
+        quote.FinalAmount.Should().Be(560000m);
+        quote.DiscountAmount.Should().Be(240000m);
+
+        var nonDivisibleFreshCourse = new Course
+        {
+            CourseId = Guid.NewGuid(),
+            Code = "TD-DOT-2",
+            Name = "Học phí Luyện thi ĐGNL Đợt 2",
+            TotalSessions = 30,
+            PricePerSession = 10000m,
+            TuitionFee = 500000m,
+            ProgressOverridePct = 0m,
+            MaxEnrollmentProgressPct = 30m
+        };
+
+        var freshQuote = TuitionQuoteCalculator.Calculate(
+            Guid.NewGuid(),
+            nonDivisibleFreshCourse,
+            progressMetrics: null,
+            orderedSkills: Array.Empty<CourseSkillAssessmentItem>());
+
+        freshQuote.UnitPrice.Should().Be(16667m);
+        freshQuote.OriginalAmount.Should().Be(500000m);
+        freshQuote.FinalAmount.Should().Be(500000m);
+        freshQuote.DiscountAmount.Should().Be(0m);
+    }
 }
