@@ -532,6 +532,11 @@ public class TeacherReviewRoadmapCommandHandler : IRequestHandler<TeacherReviewR
         {
             roadmap.PrunedReason = $"[GV] {req.TeacherNote.Trim()}";
         }
+        else if (req.SubmitForDirectorApproval)
+        {
+            // Xóa ghi chú yêu cầu sửa cũ từ Manager/Director khi GV đã chỉnh sửa và gửi lại
+            roadmap.PrunedReason = null;
+        }
 
         int prunedCount = roadmap.Nodes.Count(n => n.IsPruned || n.Status == "SKIPPED_PRUNED");
         int activeCount = roadmap.Nodes.Count - prunedCount;
@@ -633,12 +638,10 @@ public class DirectorDecisionCommandHandler : IRequestHandler<DirectorDecisionCo
             }
 
             roadmap.Status = "ACTIVE";
-            if (!string.IsNullOrWhiteSpace(req.DirectorNote))
-            {
-                roadmap.PrunedReason = string.IsNullOrWhiteSpace(roadmap.PrunedReason)
-                    ? $"[{actorTag}] {req.DirectorNote.Trim()}"
-                    : $"{roadmap.PrunedReason} | [{actorTag}] {req.DirectorNote.Trim()}";
-            }
+            // Xóa ghi chú yêu cầu sửa cũ khi đã phê duyệt; chỉ giữ ghi chú duyệt mới nếu có
+            roadmap.PrunedReason = !string.IsNullOrWhiteSpace(req.DirectorNote)
+                ? $"[{actorTag}] {req.DirectorNote.Trim()}"
+                : null;
 
             // Đảm bảo chặng đầu tiên không bị prune ở trạng thái IN_PROGRESS để học sinh vào học ngay
             var firstActiveNode = roadmap.Nodes

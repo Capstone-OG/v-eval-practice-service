@@ -36,16 +36,16 @@ public class ClassEnrollmentRepository : IClassEnrollmentRepository
 
         string tierKeyword = placementClass.ToUpperInvariant() switch
         {
-            "FOUNDATION" => "Nền tảng",
-            "BREAKTHROUGH" => "Bứt phá",
+            "FOUNDATION" => "Cơ bản",
+            "BREAKTHROUGH" or "ADVANCED" => "Nâng cao",
             _ => "Tăng tốc"
         };
 
         string fullTierName = placementClass.ToUpperInvariant() switch
         {
-            "FOUNDATION" => "Lớp Nền tảng (Foundation)",
-            "BREAKTHROUGH" => "Lớp Bứt phá (Breakthrough)",
-            _ => "Lớp Tăng tốc (Acceleration)"
+            "FOUNDATION" => "Lớp Cơ bản",
+            "BREAKTHROUGH" or "ADVANCED" => "Lớp Nâng cao",
+            _ => "Lớp Tăng tốc"
         };
 
         string campusDisplay = !string.IsNullOrWhiteSpace(campusName)

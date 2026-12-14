@@ -521,6 +521,21 @@ public class TuitionQuoteService : ITuitionQuoteService
                 .Select(cl => cl.TermId.HasValue ? activeTerms.FirstOrDefault(t => t.TermId == cl.TermId.Value) : null)
                 .FirstOrDefault(t => t != null);
 
+            if (linkedTerm == null)
+            {
+                var campusTerms = activeTerms.Where(t => t.CampusId == course.CampusId).ToList();
+                string cCode = (course.Code ?? string.Empty).ToUpperInvariant();
+                if (cCode.Contains("DOT2"))
+                {
+                    linkedTerm = campusTerms.FirstOrDefault(t => (t.Code ?? string.Empty).ToUpperInvariant().Contains("DOT2"));
+                }
+                else if (cCode.Contains("DOT1"))
+                {
+                    linkedTerm = campusTerms.FirstOrDefault(t => (t.Code ?? string.Empty).ToUpperInvariant().Contains("DOT1"));
+                }
+                linkedTerm ??= campusTerms.FirstOrDefault();
+            }
+
             DateOnly? startDate = linkedTerm?.StartDate ?? courseClasses.FirstOrDefault(c => c.StartDate.HasValue)?.StartDate;
             DateOnly? endDate = linkedTerm?.EndDate ?? courseClasses.FirstOrDefault(c => c.EndDate.HasValue)?.EndDate;
 
