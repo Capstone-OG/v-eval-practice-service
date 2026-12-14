@@ -31,7 +31,8 @@ public record RoadmapReviewQueueItemDto(
     string Status,
     string? ReviewNote,
     DateTime CreatedAt,
-    DateTime UpdatedAt
+    DateTime UpdatedAt,
+    string? ClassName = null
 );
 
 public record TeacherReviewRoadmapRequestDto(
@@ -67,8 +68,32 @@ public record RoadmapActionResponseDto(
 // =========================================================================
 public record GetRoadmapReviewQueueQuery(
     string? StatusFilter = null,
-    Guid? CampusId = null
+    Guid? CampusId = null,
+    Guid? TeacherId = null
 ) : IRequest<Result<IReadOnlyList<RoadmapReviewQueueItemDto>>>;
+
+internal static class TeacherRoadmapAccessGuard
+{
+    public static async Task<bool> CanTeacherAccessStudentAsync(
+        IClassEnrollmentRepository? enrollmentRepository,
+        Guid? restrictToTeacherId,
+        Guid studentId,
+        CancellationToken ct)
+    {
+        if (!restrictToTeacherId.HasValue || restrictToTeacherId.Value == Guid.Empty)
+        {
+            return true;
+        }
+
+        if (enrollmentRepository == null)
+        {
+            return false;
+        }
+
+        var contexts = await enrollmentRepository.GetStudentClassContextsAsync(new[] { studentId }, ct);
+        return contexts.Any(c => c.TeacherId == restrictToTeacherId.Value);
+    }
+}
 
 public class GetRoadmapReviewQueueQueryHandler : IRequestHandler<GetRoadmapReviewQueueQuery, Result<IReadOnlyList<RoadmapReviewQueueItemDto>>>
 {
@@ -99,9 +124,53 @@ public class GetRoadmapReviewQueueQueryHandler : IRequestHandler<GetRoadmapRevie
 
         var roadmaps = await _roadmapRepository.GetByStatusesAsync(statuses, ct);
 
+        var classNameByStudent = new Dictionary<Guid, string>();
+        if (roadmaps.Count > 0)
+        {
+            var allStudentIds = roadmaps.Select(r => r.StudentId).Distinct().ToList();
+            var classContexts = await _enrollmentRepository.GetStudentClassContextsAsync(allStudentIds, ct);
+
+            // Nếu lọc theo Giảng viên (Teacher chỉ được xem đúng học sinh thuộc các lớp mình phụ trách)
+            if (request.TeacherId.HasValue && request.TeacherId.Value != Guid.Empty)
+            {
+                var teacherId = request.TeacherId.Value;
+                var teacherContexts = classContexts
+                    .Where(c => c.TeacherId == teacherId)
+                    .ToList();
+
+                var allowedStudentIds = teacherContexts
+                    .Select(c => c.StudentId)
+                    .ToHashSet();
+
+                foreach (var grp in teacherContexts.GroupBy(c => c.StudentId))
+                {
+                    var className = grp.First().ClassName;
+                    if (!string.IsNullOrWhiteSpace(className))
+                    {
+                        classNameByStudent[grp.Key] = className;
+                    }
+                }
+
+                roadmaps = roadmaps.Where(r => allowedStudentIds.Contains(r.StudentId)).ToList();
+            }
+            else
+            {
+                foreach (var grp in classContexts.GroupBy(c => c.StudentId))
+                {
+                    var className = grp.First().ClassName;
+                    if (!string.IsNullOrWhiteSpace(className))
+                    {
+                        classNameByStudent[grp.Key] = className;
+                    }
+                }
+            }
+        }
+
         // Nếu lọc theo cơ sở (Academic Manager hoặc Director chọn lọc cơ sở) -> giữ học sinh thuộc cơ sở đó
         // (bao gồm cả học sinh đã xếp lớp trong ClassEnrollments lẫn học sinh mới gán CampusId ở Identity nhưng chưa xếp lớp)
-        if (request.CampusId.HasValue && request.CampusId.Value != Guid.Empty)
+        if ((!request.TeacherId.HasValue || request.TeacherId.Value == Guid.Empty) &&
+            request.CampusId.HasValue &&
+            request.CampusId.Value != Guid.Empty)
         {
             var campusStudentIds = await _enrollmentRepository.GetEnrolledStudentIdsByCampusIdAsync(request.CampusId.Value, ct);
             var campusSet = campusStudentIds.ToHashSet();
@@ -185,7 +254,8 @@ public class GetRoadmapReviewQueueQueryHandler : IRequestHandler<GetRoadmapRevie
                 Status: r.Status,
                 ReviewNote: r.PrunedReason,
                 CreatedAt: r.CreatedAt,
-                UpdatedAt: r.UpdatedAt
+                UpdatedAt: r.UpdatedAt,
+                ClassName: classNameByStudent.TryGetValue(r.StudentId, out var matchedClassName) ? matchedClassName : null
             );
         }).ToList();
 
@@ -196,7 +266,10 @@ public class GetRoadmapReviewQueueQueryHandler : IRequestHandler<GetRoadmapRevie
 // =========================================================================
 // 2. Query: Xem chi tiết lộ trình theo RoadmapId (cho Teacher & Director)
 // =========================================================================
-public record GetRoadmapByIdQuery(Guid RoadmapId) : IRequest<Result<RoadmapTimelineDto>>;
+public record GetRoadmapByIdQuery(
+    Guid RoadmapId,
+    Guid? RestrictToTeacherId = null
+) : IRequest<Result<RoadmapTimelineDto>>;
 
 public class GetRoadmapByIdQueryHandler : IRequestHandler<GetRoadmapByIdQuery, Result<RoadmapTimelineDto>>
 {
@@ -204,17 +277,20 @@ public class GetRoadmapByIdQueryHandler : IRequestHandler<GetRoadmapByIdQuery, R
     private readonly IClassHeatmapRepository _heatmapRepository;
     private readonly IContentGrpcClient _contentGrpcClient;
     private readonly ILogger<GetRoadmapByIdQueryHandler> _logger;
+    private readonly IClassEnrollmentRepository? _enrollmentRepository;
 
     public GetRoadmapByIdQueryHandler(
         ILearningRoadmapRepository roadmapRepository,
         IClassHeatmapRepository heatmapRepository,
         IContentGrpcClient contentGrpcClient,
-        ILogger<GetRoadmapByIdQueryHandler> logger)
+        ILogger<GetRoadmapByIdQueryHandler> logger,
+        IClassEnrollmentRepository? enrollmentRepository = null)
     {
         _roadmapRepository = roadmapRepository;
         _heatmapRepository = heatmapRepository;
         _contentGrpcClient = contentGrpcClient;
         _logger = logger;
+        _enrollmentRepository = enrollmentRepository;
     }
 
     public async Task<Result<RoadmapTimelineDto>> Handle(GetRoadmapByIdQuery request, CancellationToken ct)
@@ -224,6 +300,13 @@ public class GetRoadmapByIdQueryHandler : IRequestHandler<GetRoadmapByIdQuery, R
         {
             return Result<RoadmapTimelineDto>.Failure(
                 Error.NotFound("Roadmap.NotFound", $"Không tìm thấy lộ trình {request.RoadmapId}."));
+        }
+
+        if (!await TeacherRoadmapAccessGuard.CanTeacherAccessStudentAsync(
+                _enrollmentRepository, request.RestrictToTeacherId, roadmap.StudentId, ct))
+        {
+            return Result<RoadmapTimelineDto>.Failure(
+                Error.Forbidden("Roadmap.TeacherAccessDenied", "Bạn chỉ có quyền xem lộ trình của học sinh thuộc lớp bạn phụ trách."));
         }
 
         IReadOnlyDictionary<Guid, SkillTreeNodeDto> skillMap = new Dictionary<Guid, SkillTreeNodeDto>();
@@ -330,20 +413,24 @@ public class GetRoadmapByIdQueryHandler : IRequestHandler<GetRoadmapByIdQuery, R
 public record TeacherReviewRoadmapCommand(
     Guid RoadmapId,
     Guid ReviewerId,
-    TeacherReviewRoadmapRequestDto Request
+    TeacherReviewRoadmapRequestDto Request,
+    Guid? RestrictToTeacherId = null
 ) : IRequest<Result<RoadmapActionResponseDto>>;
 
 public class TeacherReviewRoadmapCommandHandler : IRequestHandler<TeacherReviewRoadmapCommand, Result<RoadmapActionResponseDto>>
 {
     private readonly ILearningRoadmapRepository _roadmapRepository;
     private readonly ILogger<TeacherReviewRoadmapCommandHandler> _logger;
+    private readonly IClassEnrollmentRepository? _enrollmentRepository;
 
     public TeacherReviewRoadmapCommandHandler(
         ILearningRoadmapRepository roadmapRepository,
-        ILogger<TeacherReviewRoadmapCommandHandler> logger)
+        ILogger<TeacherReviewRoadmapCommandHandler> logger,
+        IClassEnrollmentRepository? enrollmentRepository = null)
     {
         _roadmapRepository = roadmapRepository;
         _logger = logger;
+        _enrollmentRepository = enrollmentRepository;
     }
 
     public async Task<Result<RoadmapActionResponseDto>> Handle(
@@ -355,6 +442,13 @@ public class TeacherReviewRoadmapCommandHandler : IRequestHandler<TeacherReviewR
         {
             return Result<RoadmapActionResponseDto>.Failure(
                 Error.NotFound("Roadmap.NotFound", $"Không tìm thấy lộ trình {command.RoadmapId}."));
+        }
+
+        if (!await TeacherRoadmapAccessGuard.CanTeacherAccessStudentAsync(
+                _enrollmentRepository, command.RestrictToTeacherId, roadmap.StudentId, ct))
+        {
+            return Result<RoadmapActionResponseDto>.Failure(
+                Error.Forbidden("Roadmap.TeacherAccessDenied", "Bạn chỉ có quyền rà soát lộ trình của học sinh thuộc lớp bạn phụ trách."));
         }
 
         if (roadmap.Status == "ARCHIVED")
@@ -619,20 +713,24 @@ public record RoadmapApprovalResultDto(
 public record ApproveRoadmapCommand(
     Guid RoadmapId,
     Guid TeacherId,
-    ApproveRoadmapRequestDto Request
+    ApproveRoadmapRequestDto Request,
+    Guid? RestrictToTeacherId = null
 ) : IRequest<Result<RoadmapApprovalResultDto>>;
 
 public class ApproveRoadmapCommandHandler : IRequestHandler<ApproveRoadmapCommand, Result<RoadmapApprovalResultDto>>
 {
     private readonly ILearningRoadmapRepository _roadmapRepository;
     private readonly ILogger<ApproveRoadmapCommandHandler> _logger;
+    private readonly IClassEnrollmentRepository? _enrollmentRepository;
 
     public ApproveRoadmapCommandHandler(
         ILearningRoadmapRepository roadmapRepository,
-        ILogger<ApproveRoadmapCommandHandler> logger)
+        ILogger<ApproveRoadmapCommandHandler> logger,
+        IClassEnrollmentRepository? enrollmentRepository = null)
     {
         _roadmapRepository = roadmapRepository;
         _logger = logger;
+        _enrollmentRepository = enrollmentRepository;
     }
 
     public async Task<Result<RoadmapApprovalResultDto>> Handle(ApproveRoadmapCommand command, CancellationToken ct)
@@ -642,6 +740,13 @@ public class ApproveRoadmapCommandHandler : IRequestHandler<ApproveRoadmapComman
         {
             return Result<RoadmapApprovalResultDto>.Failure(
                 Error.NotFound("Roadmap.NotFound", $"Không tìm thấy lộ trình {command.RoadmapId}"));
+        }
+
+        if (!await TeacherRoadmapAccessGuard.CanTeacherAccessStudentAsync(
+                _enrollmentRepository, command.RestrictToTeacherId, roadmap.StudentId, ct))
+        {
+            return Result<RoadmapApprovalResultDto>.Failure(
+                Error.Forbidden("Roadmap.TeacherAccessDenied", "Bạn chỉ có quyền phê duyệt lộ trình của học sinh thuộc lớp bạn phụ trách."));
         }
 
         var nowUtc = DateTime.UtcNow;
