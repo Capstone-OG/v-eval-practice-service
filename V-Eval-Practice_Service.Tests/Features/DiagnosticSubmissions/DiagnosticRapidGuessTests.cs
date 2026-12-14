@@ -272,4 +272,104 @@ public class DiagnosticRapidGuessTests
         capturedAiPayload!.Answers.Should().ContainSingle(a => a.QuestionId == q1.ToString() && Math.Abs(a.ItemDiscriminationA - 0.65) < 0.001);
         capturedAiPayload!.Answers.Should().ContainSingle(a => a.QuestionId == q2.ToString() && Math.Abs(a.ItemDiscriminationA - 1.85) < 0.001);
     }
+
+    [Fact]
+    public async Task SubmitDiagnostic_WhenAiReturnsSkillPriors_PreservesIrtPl0WithoutRawAccuracyOverwrite()
+    {
+        var studentId = Guid.NewGuid();
+        var examId = Guid.NewGuid();
+        var q1 = Guid.NewGuid();
+        var q2 = Guid.NewGuid();
+        var skillTested = Guid.NewGuid();
+        var skillUntested = Guid.NewGuid();
+
+        var submissionRepo = new Mock<IExamSubmissionRepository>();
+        var learningProfileRepo = new Mock<ILearningProfileRepository>();
+        var enrollmentRepo = new Mock<IClassEnrollmentRepository>();
+        var heatmapRepo = new Mock<IClassHeatmapRepository>();
+        var activityRepo = new Mock<IStudentActivityRepository>();
+        var identityGrpc = new Mock<IIdentityGrpcClient>();
+        var contentGrpc = new Mock<IContentGrpcClient>();
+        var aiClient = new Mock<IAiDiagnosticClient>();
+        var mediator = new Mock<ISender>();
+
+        List<(Guid SkillId, double MasteryScore)> capturedPriors = new();
+        List<ClassSkillHeatmap> capturedHeatmaps = new();
+
+        identityGrpc.Setup(x => x.GetStudentProfileAsync(studentId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((true, "campus-1", "Cơ sở 1", 900));
+
+        contentGrpc.Setup(x => x.GetExamAnswerKeysAsync(examId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<Guid, ExamQuestionKeyDto>
+            {
+                [q1] = new(q1, 1, "A", skillTested.ToString(), 1, "Ngữ pháp", "DOM_LANG", "Sử dụng Ngôn ngữ"),
+                [q2] = new(q2, 2, "B", Guid.NewGuid().ToString(), 2, "Đọc hiểu", "DOM_LANG", "Sử dụng Ngôn ngữ")
+            });
+
+        contentGrpc.Setup(x => x.GetSkillsTreeAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<SkillTreeNodeDto>
+            {
+                new(skillTested, "Ngữ pháp", 0.1, Array.Empty<Guid>(), DomainId: Guid.NewGuid(), DomainName: "Sử dụng Ngôn ngữ", DomainCode: "DOM_LANG"),
+                new(skillUntested, "Đọc hiểu nâng cao", 0.1, Array.Empty<Guid>(), DomainId: Guid.NewGuid(), DomainName: "Sử dụng Ngôn ngữ", DomainCode: "DOM_LANG")
+            });
+
+        aiClient.Setup(x => x.AnalyzeDiagnosticAsync(It.IsAny<DiagnosticAnalyzeRequestPayload>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DiagnosticAnalyzeResponsePayload(
+                studentId.ToString(),
+                Guid.NewGuid().ToString(),
+                -3.0,
+                "FOUNDATION",
+                new List<DiagnosticDomainScoreResult>(),
+                new List<DiagnosticSkillPriorResult>
+                {
+                    new(skillTested.ToString(), "DOM_LANG", -2.7, 0.0630, "measured"),
+                    new(skillUntested.ToString(), "DOM_LANG", -3.0, 0.0500, "inferred_from_domain")
+                },
+                new List<DiagnosticRadarAxisResult>(),
+                "Nhận xét từ AI Engine."));
+
+        learningProfileRepo
+            .Setup(x => x.UpsertSkillPriorsAsync(studentId, It.IsAny<IEnumerable<(Guid SkillId, double MasteryScore)>>(), It.IsAny<CancellationToken>()))
+            .Callback<Guid, IEnumerable<(Guid SkillId, double MasteryScore)>, CancellationToken>((_, priors, _) => capturedPriors = priors.ToList())
+            .Returns(Task.CompletedTask);
+
+        enrollmentRepo
+            .Setup(x => x.EnrollStudentAsync(studentId, "campus-1", It.IsAny<string>(), It.IsAny<Guid>(), "Cơ sở 1", It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid.NewGuid(), "Foundation-A1", Guid.NewGuid()));
+
+        heatmapRepo
+            .Setup(x => x.BatchUpsertHeatmapCellsAsync(It.IsAny<IEnumerable<ClassSkillHeatmap>>(), It.IsAny<CancellationToken>()))
+            .Callback<IEnumerable<ClassSkillHeatmap>, CancellationToken>((cells, _) => capturedHeatmaps = cells.ToList())
+            .Returns(Task.CompletedTask);
+
+        var handler = new SubmitDiagnosticCommandHandler(
+            submissionRepo.Object,
+            learningProfileRepo.Object,
+            enrollmentRepo.Object,
+            heatmapRepo.Object,
+            activityRepo.Object,
+            identityGrpc.Object,
+            contentGrpc.Object,
+            aiClient.Object,
+            mediator.Object,
+            NullLogger<SubmitDiagnosticCommandHandler>.Instance);
+
+        var result = await handler.Handle(new SubmitDiagnosticCommand(
+            StudentId: studentId,
+            ExamId: examId,
+            StartedAt: DateTime.UtcNow.AddMinutes(-2),
+            Answers: new List<QuestionAnswerInputDto>
+            {
+                new() { QuestionId = q1, SelectedOption = "A", TimeSpentSeconds = 10 },
+                new() { QuestionId = q2, SelectedOption = "C", TimeSpentSeconds = 12 }
+            }), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Theta0.Should().Be(-3.0);
+        // Raw breakdown still reports 1/1 = 100% accurately, while LearningProfiles & Heatmap preserve IRT P(L0) = 0.0630
+        result.Value.SkillBreakdowns.Should().ContainSingle(s => s.SkillId == skillTested.ToString() && s.AccuracyPercentage == 100.0);
+        capturedPriors.Should().ContainSingle(p => p.SkillId == skillTested && Math.Abs(p.MasteryScore - 0.0630) < 0.0001);
+        capturedPriors.Should().ContainSingle(p => p.SkillId == skillUntested && Math.Abs(p.MasteryScore - 0.0500) < 0.0001);
+        capturedHeatmaps.Should().ContainSingle(h => h.SkillId == skillTested && Math.Abs(h.PltValue - 0.0630) < 0.0001);
+    }
 }
