@@ -65,6 +65,22 @@ public static class TuitionQuoteCalculator
         return 0m;
     }
 
+    public static decimal ResolveUnitPrice(Course course, int totalSessions)
+    {
+        int safeSessions = totalSessions > 0 ? totalSessions : 40;
+        if (course.TuitionFee > 0 && safeSessions > 0)
+        {
+            decimal derived = Math.Round(course.TuitionFee / safeSessions, 0, MidpointRounding.AwayFromZero);
+            if (course.PricePerSession <= 0 || Math.Abs(course.PricePerSession * safeSessions - course.TuitionFee) > safeSessions)
+            {
+                return derived;
+            }
+            return course.PricePerSession;
+        }
+
+        return course.PricePerSession > 0 ? course.PricePerSession : 10000m;
+    }
+
     public static TuitionQuoteResponseDto Calculate(
         Guid studentId,
         Course course,
@@ -75,11 +91,7 @@ public static class TuitionQuoteCalculator
         SuggestedCourseDto? suggestedCourse = null)
     {
         int totalSessions = course.TotalSessions > 0 ? course.TotalSessions : 40;
-        decimal unitPrice = course.PricePerSession > 0
-            ? course.PricePerSession
-            : (course.TuitionFee > 0 && totalSessions > 0
-                ? Math.Round(course.TuitionFee / totalSessions, 0, MidpointRounding.AwayFromZero)
-                : 10000m);
+        decimal unitPrice = ResolveUnitPrice(course, totalSessions);
 
         decimal maxProgressPct = course.MaxEnrollmentProgressPct > 0
             ? course.MaxEnrollmentProgressPct
@@ -106,8 +118,12 @@ public static class TuitionQuoteCalculator
 
         int payableSessions = remainingSessions;
         const decimal makeupUnitPrice = 0m;
-        decimal originalAmount = unitPrice * totalSessions;
-        decimal finalAmount = unitPrice * remainingSessions;
+        decimal originalAmount = course.TuitionFee > 0 && Math.Abs(unitPrice * totalSessions - course.TuitionFee) <= totalSessions
+            ? course.TuitionFee
+            : unitPrice * totalSessions;
+        decimal finalAmount = passedSessions == 0
+            ? originalAmount
+            : Math.Min(originalAmount, unitPrice * remainingSessions);
         decimal discountAmount = Math.Max(0m, originalAmount - finalAmount);
 
         string? blockReason = null;

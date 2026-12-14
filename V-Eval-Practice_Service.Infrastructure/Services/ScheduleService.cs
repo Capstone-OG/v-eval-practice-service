@@ -184,7 +184,7 @@ public class ScheduleService : IScheduleService
             TotalClassesCount: classCounts.GetValueOrDefault(c.CourseId, 0),
             CreatedAt: c.CreatedAt,
             TotalSessions: c.TotalSessions > 0 ? c.TotalSessions : 40,
-            PricePerSession: c.PricePerSession > 0 ? c.PricePerSession : (c.TotalSessions > 0 ? Math.Round(c.TuitionFee / c.TotalSessions, 0) : 10000m),
+            PricePerSession: Application.Features.Payments.TuitionQuoteCalculator.ResolveUnitPrice(c, c.TotalSessions > 0 ? c.TotalSessions : 40),
             MaxEnrollmentProgressPct: c.MaxEnrollmentProgressPct > 0 ? c.MaxEnrollmentProgressPct : 30.00m,
             ExemptMasteryThreshold: c.ExemptMasteryThreshold > 0 ? c.ExemptMasteryThreshold : 0.85m,
             ProgressOverridePct: c.ProgressOverridePct
@@ -212,12 +212,29 @@ public class ScheduleService : IScheduleService
         }
 
         int resolvedSessions = request.TotalSessions > 0 ? request.TotalSessions : 40;
-        decimal resolvedPricePerSession = request.PricePerSession.HasValue && request.PricePerSession.Value > 0
-            ? request.PricePerSession.Value
-            : (request.TuitionFee > 0 ? Math.Round(request.TuitionFee / resolvedSessions, 0) : 10000m);
-        decimal resolvedTuition = request.PricePerSession.HasValue && request.PricePerSession.Value > 0
-            ? resolvedSessions * resolvedPricePerSession
-            : (request.TuitionFee >= 0 ? request.TuitionFee : resolvedSessions * resolvedPricePerSession);
+        bool hasExplicitPricePerSession = request.PricePerSession.HasValue && request.PricePerSession.Value > 0;
+        decimal resolvedPricePerSession;
+        decimal resolvedTuition;
+        if (request.TuitionFee > 0 && hasExplicitPricePerSession && Math.Abs(resolvedSessions * request.PricePerSession!.Value - request.TuitionFee) > resolvedSessions)
+        {
+            resolvedTuition = request.TuitionFee;
+            resolvedPricePerSession = Math.Round(resolvedTuition / resolvedSessions, 0, MidpointRounding.AwayFromZero);
+        }
+        else if (hasExplicitPricePerSession)
+        {
+            resolvedPricePerSession = request.PricePerSession!.Value;
+            resolvedTuition = request.TuitionFee > 0 ? request.TuitionFee : resolvedSessions * resolvedPricePerSession;
+        }
+        else if (request.TuitionFee > 0)
+        {
+            resolvedTuition = request.TuitionFee;
+            resolvedPricePerSession = Math.Round(resolvedTuition / resolvedSessions, 0, MidpointRounding.AwayFromZero);
+        }
+        else
+        {
+            resolvedPricePerSession = 10000m;
+            resolvedTuition = request.TuitionFee >= 0 ? request.TuitionFee : resolvedSessions * resolvedPricePerSession;
+        }
 
         var course = new Course
         {
@@ -307,25 +324,41 @@ public class ScheduleService : IScheduleService
             course.DurationWeeks = request.DurationWeeks.Value;
         }
 
+        int previousSessions = course.TotalSessions > 0 ? course.TotalSessions : 40;
+        decimal previousPricePerSession = course.PricePerSession;
+        decimal previousTuitionFee = course.TuitionFee;
+
+        bool sessionsChanged = request.TotalSessions.HasValue && request.TotalSessions.Value > 0 && request.TotalSessions.Value != previousSessions;
+        bool pricePerSessionChanged = request.PricePerSession.HasValue && request.PricePerSession.Value > 0 && request.PricePerSession.Value != previousPricePerSession;
+        bool tuitionFeeChanged = request.TuitionFee.HasValue && request.TuitionFee.Value >= 0 && request.TuitionFee.Value != previousTuitionFee;
+
         if (request.TotalSessions.HasValue && request.TotalSessions.Value > 0)
         {
             course.TotalSessions = request.TotalSessions.Value;
         }
 
-        if (request.PricePerSession.HasValue && request.PricePerSession.Value > 0)
+        if (tuitionFeeChanged && !pricePerSessionChanged)
         {
-            course.PricePerSession = request.PricePerSession.Value;
+            course.TuitionFee = request.TuitionFee!.Value;
+            course.PricePerSession = course.TotalSessions > 0
+                ? Math.Round(course.TuitionFee / course.TotalSessions, 0, MidpointRounding.AwayFromZero)
+                : 0m;
         }
-
-        if (request.TuitionFee.HasValue && request.TuitionFee.Value >= 0)
+        else if (pricePerSessionChanged && !tuitionFeeChanged)
         {
-            course.TuitionFee = request.TuitionFee.Value;
-            if (!request.PricePerSession.HasValue && course.TotalSessions > 0)
-            {
-                course.PricePerSession = Math.Round(course.TuitionFee / course.TotalSessions, 0);
-            }
+            course.PricePerSession = request.PricePerSession!.Value;
+            course.TuitionFee = course.TotalSessions * course.PricePerSession;
         }
-        else if (request.TotalSessions.HasValue || request.PricePerSession.HasValue)
+        else if (tuitionFeeChanged && pricePerSessionChanged)
+        {
+            course.TuitionFee = request.TuitionFee!.Value;
+            course.PricePerSession = Math.Abs(request.PricePerSession!.Value * course.TotalSessions - course.TuitionFee) <= course.TotalSessions
+                ? request.PricePerSession.Value
+                : (course.TotalSessions > 0
+                    ? Math.Round(course.TuitionFee / course.TotalSessions, 0, MidpointRounding.AwayFromZero)
+                    : 0m);
+        }
+        else if (sessionsChanged)
         {
             course.TuitionFee = course.TotalSessions * course.PricePerSession;
         }
