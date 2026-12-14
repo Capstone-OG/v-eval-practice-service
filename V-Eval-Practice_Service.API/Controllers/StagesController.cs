@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using V_Eval_Practice_Service.API.Controllers.Base;
 using V_Eval_Practice_Service.Application.Common.Models;
+using V_Eval_Practice_Service.Application.Features.Stages.Commands.CompleteSkillMastery;
 using V_Eval_Practice_Service.Application.Features.Stages.Commands.ReflectComplete;
 using V_Eval_Practice_Service.Application.Features.Stages.Commands.StartStage;
 using V_Eval_Practice_Service.Application.Features.Stages.Commands.SubmitAnswer;
@@ -188,6 +189,21 @@ public class StagesController : ApiControllerBase
         [FromBody] ReflectCompleteRequestDto request)
     {
         var command = new ReflectCompleteCommand(stageProgressId, request);
+        var result = await Mediator.Send(command);
+        return HandleResult(result);
+    }
+
+    /// <summary>
+    /// Lưu độ thành thạo cho kỹ năng nền tảng / tiên quyết (ngoài RoadmapNodes) và mở khóa chặng con phụ thuộc trên DAG
+    /// </summary>
+    [HttpPost("skill/{skillId:guid}/complete-mastery")]
+    [ProducesResponseType(typeof(Result<CompleteSkillMasteryResponseDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(Result<CompleteSkillMasteryResponseDto>), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> CompleteSkillMastery(
+        [FromRoute] Guid skillId,
+        [FromBody] CompleteSkillMasteryRequestDto request)
+    {
+        var command = new CompleteSkillMasteryCommand(skillId, request);
         var result = await Mediator.Send(command);
         return HandleResult(result);
     }
